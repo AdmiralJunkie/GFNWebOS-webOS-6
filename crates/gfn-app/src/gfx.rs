@@ -150,6 +150,7 @@ pub enum Icon {
     Cog,
     Controller,
     Update,
+    Person,
 }
 
 impl Icon {
@@ -158,6 +159,7 @@ impl Icon {
             Icon::Cog => include_bytes!("../../../assets/icons/cog.svg"),
             Icon::Controller => include_bytes!("../../../assets/icons/controller.svg"),
             Icon::Update => include_bytes!("../../../assets/icons/arrow-up.svg"),
+            Icon::Person => include_bytes!("../../../assets/icons/person.svg"),
         }
     }
 }

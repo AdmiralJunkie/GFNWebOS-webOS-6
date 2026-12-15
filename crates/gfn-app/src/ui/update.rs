@@ -1,7 +1,7 @@
 //! The notes of the releases newer than this build, opened from the header's update button. The
 //! app does not install anything: the new package goes on the TV the way this one did.
 
-use super::detail::{MONTHS, date_parts};
+use super::detail::{date_parts, month_name};
 use super::*;
 use crate::release::{self, Line, Release};
 
@@ -37,13 +37,13 @@ struct Row {
 /// "17 Oct 2026" from an ISO 8601 date.
 pub(super) fn day_text(iso: &str) -> Option<String> {
     let (year, month, day) = date_parts(iso)?;
-    Some(format!("{day} {} {year}", MONTHS[month as usize - 1]))
+    Some(format!("{day} {} {year}", month_name(month)))
 }
 
 /// "Version 0.1.0 · fc8dd23 · 17 Oct 2026", leaving out what the build does not know.
 pub(super) fn version_text() -> String {
     let date = day_text(release::COMMIT_DATE);
-    let parts = [Some(format!("Version {}", release::VERSION)), Some(release::COMMIT.to_owned()).filter(|c| !c.is_empty()), date];
+    let parts = [Some(trf!("Version {}", "Versión {}", release::VERSION)), Some(release::COMMIT.to_owned()).filter(|c| !c.is_empty()), date];
     parts.into_iter().flatten().collect::<Vec<_>>().join("  ·  ")
 }
 
@@ -85,13 +85,13 @@ impl App {
                 rows.push(Row { text: String::new(), indent: 0.0, bold: false, color: body, bullet: false });
             }
             let heading = match day_text(&release.date) {
-                Some(day) => format!("Version {}  ·  {day}", release.version),
-                None => format!("Version {}", release.version),
+                Some(day) => trf!("Version {}  ·  {day}", "Versión {}  ·  {day}", release.version),
+                None => trf!("Version {}", "Versión {}", release.version),
             };
             rows.push(Row { text: heading, indent: 0.0, bold: true, color: ACCENT, bullet: false });
             let lines = release::notes_lines(&release.notes);
             if lines.is_empty() {
-                rows.push(Row { text: "No notes for this release.".into(), indent: 0.0, bold: false, color: DIM, bullet: false });
+                rows.push(Row { text: tr!("No notes for this release.", "Esta versión no tiene notas.").into(), indent: 0.0, bold: false, color: DIM, bullet: false });
             }
             for line in lines {
                 let (text, indent, bold, color, bullet) = match line {
@@ -117,7 +117,7 @@ impl App {
         }
         let rows = self.notes_rows();
         let Some(newest) = self.releases.first() else { return };
-        let title = format!("Version {} is available", newest.version);
+        let title = trf!("Version {} is available", "La versión {} está disponible", newest.version);
         let notes = self.notes.as_mut().expect("checked");
         if notes.texture.is_none() {
             if let Some((side, pixels)) = notes.qr.as_ref() {
@@ -130,7 +130,7 @@ impl App {
         p.round_rect(window, BOX, 24.0, super::PANEL);
         let (x, y) = (BOX.x + PAD, BOX.y + PAD);
         p.text(window, &title, x, y, 44.0, TEXT, true, Align::Left);
-        let installed = format!("You have {}. Install the new package the way you installed this one.", release::VERSION);
+        let installed = trf!("You have {}. Install the new package the way you installed this one.", "Tienes la {}. Instala el paquete nuevo igual que instalaste este.", release::VERSION);
         p.text(window, &p.fit(&installed, 28.0, false, NOTES_W), x, y + 70.0, 28.0, DIM, false, Align::Left);
 
         let clip = p.area(Rect::new(x, NOTES_TOP, NOTES_W, NOTES_BOTTOM - NOTES_TOP));
@@ -157,11 +157,11 @@ impl App {
             p.image(window, texture, qr, 255);
         }
         let caption = Rect::new(qr.x - 20.0, qr.y + qr.h + 36.0, qr.w + 40.0, 200.0);
-        p.paragraph(window, "Scan for the release page and its download", caption, 24.0, DIM, Align::Center);
+        p.paragraph(window, tr!("Scan for the release page and its download", "Escanea para ver la página de la versión y descargarla"), caption, 24.0, DIM, Align::Center);
 
         p.round_rect(window, CLOSE, 14.0, ACCENT);
-        p.text(window, "Close", CLOSE.x + CLOSE.w / 2.0, CLOSE.y + 15.0, 30.0, ON_ACCENT, true, Align::Center);
-        let hint = if rows.len() > visible_rows() { "Up/Down  Scroll     OK  Close" } else { "OK  Close" };
+        p.text(window, tr!("Close", "Cerrar"), CLOSE.x + CLOSE.w / 2.0, CLOSE.y + 15.0, 30.0, ON_ACCENT, true, Align::Center);
+        let hint = if rows.len() > visible_rows() { tr!("Up/Down  Scroll     OK  Close", "Arriba/Abajo  Desplazar     OK  Cerrar") } else { tr!("OK  Close", "OK  Cerrar") };
         p.text(window, hint, BOX.x + BOX.w - PAD, CLOSE.y + 20.0, 26.0, DIM, false, Align::Right);
     }
 
@@ -169,16 +169,16 @@ impl App {
     pub(super) fn preview_update(&mut self, open: bool) {
         self.preview_library(false);
         let notes = "## What's Changed\n\
-                     * Sign out from the account menu by @duffpl in https://github.com/duffpl/gfn-webos/pull/12\n\
+                     * Sign out from the account menu by @someone in https://github.com/Maurxp/GFNwebOS/pull/12\n\
                      * A **longer** entry, to show how a line that does not fit the column wraps onto the next one and keeps its indent\n\
                      * Faster artwork on Wi-Fi\n\n\
                      ## Fixes\n\
                      - The keyboard no longer stays open after a search\n\
                      - `HDR` badge placement on short titles\n\n\
-                     **Full Changelog**: https://github.com/duffpl/gfn-webos/compare/v0.1.0...v0.3.0";
+                     **Full Changelog**: https://github.com/Maurxp/GFNwebOS/compare/v1.0.0...v1.2.0";
         self.releases = vec![
-            Release { version: "0.3.0".into(), date: "2026-11-20".into(), notes: notes.into(), url: release::releases_page() },
-            Release { version: "0.2.0".into(), date: "2026-11-02".into(), notes: String::new(), url: String::new() },
+            Release { version: "1.2.0".into(), date: "2026-11-20".into(), notes: notes.into(), url: release::releases_page() },
+            Release { version: "1.1.0".into(), date: "2026-11-02".into(), notes: String::new(), url: String::new() },
         ];
         self.library.set_update(true);
         if open {

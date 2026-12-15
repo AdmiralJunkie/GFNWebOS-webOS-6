@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,6 +10,7 @@ use std::time::Duration;
 use gfn_core_client::{CoreClient, CoreEvent, SpawnOptions};
 use serde_json::{Value, json};
 
+use crate::lang::{self, tr, trf};
 use crate::{Update, Updates, art, session::sleep_unless_quit};
 
 #[derive(Debug, Clone, Default)]
@@ -84,11 +85,98 @@ impl Game {
     }
 }
 
+/// One sign-in provider offered on the provider-choice screen: NVIDIA, or a GeForce NOW alliance
+/// partner (a regional operator such as Digevo).
+#[derive(Debug, Clone)]
+pub struct ProviderChoice {
+    pub idp_id: String,
+    pub code: String,
+    pub display_name: String,
+}
+
+/// An account the core keeps signed in. Several can be saved, with the same provider or different
+/// ones; one at a time is active.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedAccount {
+    pub user_id: String,
+    /// What the provider calls the account, often its e-mail address.
+    pub name: String,
+    /// The provider's name ("Digevo"), or empty when it is not known.
+    pub provider: String,
+}
+
+impl SavedAccount {
+    /// "Someone (NVIDIA)".
+    pub fn label(&self) -> String {
+        if self.provider.is_empty() { self.name.clone() } else { format!("{} ({})", self.name, self.provider) }
+    }
+}
+
+/// A data centre the signed-in provider streams from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Region {
+    pub name: String,
+    pub url: String,
+}
+
+/// The UI's answer to [`Progress::ChooseProvider`].
+#[derive(Debug, Clone)]
+pub enum ProviderPrompt {
+    /// Sign in with this provider's `idpId`.
+    Pick(String),
+    /// Use this saved account (`userId`) instead of signing in again.
+    Saved(String),
+    /// Load the provider list again.
+    Retry,
+    /// Keep the account that is signed in; only offered when adding another one.
+    Cancel,
+}
+
+/// What the UI asks of the account thread once someone is signed in.
+#[derive(Debug, Clone)]
+pub enum Command {
+    /// Load the library again after it failed.
+    Retry,
+    /// Make this saved account (`userId`) the active one.
+    Switch(String),
+    /// Sign in with another account and keep the current one saved.
+    Add,
+    /// Sign this account out; another saved one, if any, takes over.
+    SignOut,
+}
+
 pub enum Progress {
     Starting(String),
-    SignIn { code: String, uri: String, uri_complete: String },
-    /// A message on `sign_out` signs this account out and starts a new sign-in.
-    SignedIn { core: Arc<CoreClient>, user: String, scope: Value, sign_out: Sender<()> },
+    /// Discovery offered more than one sign-in provider (NVIDIA and one or more alliance
+    /// partners), or something went wrong, or another account is being added. The UI lets the user
+    /// pick one and answers on `reply`.
+    ChooseProvider {
+        providers: Vec<ProviderChoice>,
+        /// Accounts that can be used without signing in again.
+        saved: Vec<SavedAccount>,
+        /// Why the list is incomplete, or why the last sign-in attempt ended.
+        problem: Option<String>,
+        /// Another account stays signed in if the user backs out.
+        adding: bool,
+        reply: Sender<ProviderPrompt>,
+    },
+    /// A message on `cancel` goes back to the provider choice.
+    SignIn { code: String, uri: String, uri_complete: String, cancel: Sender<()> },
+    SignedIn {
+        core: Arc<CoreClient>,
+        user: String,
+        provider: String,
+        scope: Value,
+        /// The other saved accounts.
+        others: Vec<SavedAccount>,
+        commands: Sender<Command>,
+    },
+    /// The account is signed in but its library did not load; it can be retried or switched away from.
+    LibraryFailed(String),
+    /// The data centres to choose from, once known.
+    Regions(Vec<Region>),
+    /// Something the user asked for did not work; the app carries on.
+    Notice(String),
     Library(Vec<Game>),
     /// Genre code to display name, once known.
     Genres(HashMap<String, String>),
@@ -126,7 +214,7 @@ fn run(
     quit: &AtomicBool,
     send: &dyn Fn(Progress),
 ) -> Result<(), String> {
-    send(Progress::Starting("Starting".into()));
+    send(Progress::Starting(tr!("Starting", "Iniciando").into()));
     std::fs::create_dir_all(&config.data_dir).map_err(|e| format!("{}: {e}", config.data_dir.display()))?;
     let (core, events) = CoreClient::spawn(SpawnOptions {
         executable: &config.core,
@@ -142,31 +230,129 @@ fn run(
     let call = |method: &str, params: Value, secs: u64| {
         core.request(method, params, Duration::from_secs(secs)).map_err(|e| format!("{method}: {e}"))
     };
+    let mut notice = None;
     loop {
         let session = signed_in_session(&call, quit, send)?;
-        let scope = json!({
-            "generation": session["generation"],
-            "userId": session["session"]["user"]["userId"],
-            "providerIdpId": session["session"]["provider"]["idpId"],
+        // The core compares this scope by exact equality against its own canonical
+        // {generation, providerIdpId, userId} when a game is launched, so it must carry those
+        // three fields and nothing else. The provider's display name is passed separately.
+        let scope = session_scope(&session);
+        let user_id = scope["userId"].as_str().unwrap_or("").to_owned();
+        let (commands, received) = std::sync::mpsc::channel();
+        send(Progress::SignedIn {
+            core: Arc::clone(&core),
+            user: session["session"]["user"]["displayName"].as_str().unwrap_or("").to_owned(),
+            // Shown so the user can tell which provider the session uses. A service name (for
+            // example "NVIDIA" or "Digevo"), not account data, and never sent to the core.
+            provider: session_provider_name(&session),
+            scope,
+            others: saved_accounts(&call, Some(&user_id)),
+            commands,
         });
-        let user = session["session"]["user"]["displayName"].as_str().unwrap_or("").to_owned();
-        let (sign_out, sign_outs) = std::sync::mpsc::channel();
-        send(Progress::SignedIn { core: Arc::clone(&core), user, scope, sign_out });
-        send(Progress::Library(library(&call)?));
-        // Codes stand in for names until (or unless) these arrive.
-        match call("catalog.definitions.get", json!({}), 30) {
-            Ok(definitions) => send(Progress::Genres(genre_names(&definitions))),
-            Err(error) => eprintln!("genre names: {error}"),
+        show_library(&call, send);
+        if let Some(message) = notice.take() {
+            send(Progress::Notice(message));
         }
         // The UI holds the only sender, so this ends when the app does.
-        if sign_outs.recv().is_err() {
-            return Ok(());
+        loop {
+            match received.recv() {
+                Err(_) => return Ok(()),
+                Ok(Command::Retry) => {
+                    send(Progress::Starting(tr!("Loading your library", "Cargando tu biblioteca").into()));
+                    show_library(&call, send);
+                    continue;
+                }
+                Ok(Command::Switch(user_id)) => {
+                    send(Progress::Starting(tr!("Switching accounts", "Cambiando de cuenta").into()));
+                    if let Err(error) = switch_account(&call, &user_id) {
+                        notice = Some(trf!("Could not switch accounts. {}", "No se pudo cambiar de cuenta. {}", lang::problem(&error)));
+                    }
+                }
+                // Backing out leaves the current account active.
+                Ok(Command::Add) => {
+                    sign_in(&call, quit, send, true)?;
+                }
+                Ok(Command::SignOut) => {
+                    send(Progress::Starting(tr!("Signing out", "Cerrando sesión").into()));
+                    call("auth.logout", json!({}), 30)?;
+                }
+            }
+            break;
         }
-        send(Progress::Starting("Signing out".into()));
-        // All saved accounts, not just this one: plain logout switches to another saved
-        // account instead of asking for a new sign-in.
-        call("auth.accounts.logoutAll", json!({}), 30)?;
     }
+}
+
+/// Loads the library, then what only refines it. A library that does not load is not fatal: the
+/// user may have another account, or a provider their network cannot reach right now.
+fn show_library(call: &Call<'_>, send: &dyn Fn(Progress)) {
+    // The catalog answers in this language.
+    if let Err(error) = call("settings.set", json!({"key": "appLanguage", "value": lang::current().code()}), 10) {
+        eprintln!("catalog language: {error}");
+    }
+    match library(call) {
+        Ok(games) => send(Progress::Library(games)),
+        Err(error) => {
+            send(Progress::LibraryFailed(error));
+            return;
+        }
+    }
+    // Codes stand in for names until (or unless) these arrive.
+    match call("catalog.definitions.get", json!({}), 30) {
+        Ok(definitions) => send(Progress::Genres(genre_names(&definitions))),
+        Err(error) => eprintln!("genre names: {error}"),
+    }
+    match call("network.regions.list", json!({}), 30) {
+        Ok(listed) => {
+            let regions = regions(&listed);
+            println!("regions: {}", regions.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", "));
+            send(Progress::Regions(regions));
+        }
+        Err(error) => eprintln!("regions: {error}"),
+    }
+}
+
+fn regions(listed: &Value) -> Vec<Region> {
+    let text = |v: &Value| v.as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+    listed["regions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|region| Some(Region { name: text(&region["name"])?, url: text(&region["url"])? }))
+        .collect()
+}
+
+/// The accounts saved on this TV, without `except`.
+fn saved_accounts(call: &Call<'_>, except: Option<&str>) -> Vec<SavedAccount> {
+    let listed = match call("auth.accounts.list", json!({}), 10) {
+        Ok(listed) => listed,
+        Err(error) => {
+            eprintln!("saved accounts: {error}");
+            return Vec::new();
+        }
+    };
+    let accounts: Vec<&Value> =
+        listed["accounts"].as_array().into_iter().flatten().filter(|account| account["userId"].as_str() != except).collect();
+    if accounts.is_empty() {
+        return Vec::new();
+    }
+    // The core saves only the provider's code ("DIG"); its name is in the provider list.
+    let providers = discover_providers(call).map(|(providers, _)| providers).unwrap_or_default();
+    accounts
+        .into_iter()
+        .filter_map(|account| {
+            let user_id = account["userId"].as_str()?.to_owned();
+            let name = account["displayName"].as_str().filter(|name| !name.is_empty()).unwrap_or(tr!("Account", "Cuenta")).to_owned();
+            let code = account["providerCode"].as_str().unwrap_or_default();
+            let provider = providers.iter().find(|p| p.code == code).map_or(code, |p| p.display_name.as_str()).to_owned();
+            Some(SavedAccount { user_id, name, provider })
+        })
+        .collect()
+}
+
+/// Makes a saved account active. The core answers with a null session when the saved sign-in has
+/// run out; the account thread then asks for a new one.
+fn switch_account(call: &Call<'_>, user_id: &str) -> Result<Value, String> {
+    call("auth.accounts.switch", json!({"userId": user_id}), 30)
 }
 
 fn forward_events(events: Receiver<CoreEvent>, art: Sender<art::Message>) {
@@ -204,23 +390,71 @@ fn core_log(data_dir: &Path, echo: bool) -> Result<Box<dyn FnMut(&str) + Send>, 
 type Call<'a> = dyn Fn(&str, Value, u64) -> Result<Value, String> + 'a;
 
 fn signed_in_session(call: &Call<'_>, quit: &AtomicBool, send: &dyn Fn(Progress)) -> Result<Value, String> {
-    let current = call("auth.session.get", json!({}), 10)?;
-    if !current["session"].is_null() {
-        return Ok(current);
+    loop {
+        let current = call("auth.session.get", json!({}), 10)?;
+        if !current["session"].is_null() {
+            return Ok(current);
+        }
+        if let Some(session) = sign_in(call, quit, send, false)? {
+            return Ok(session);
+        }
     }
-    let attempt = call("auth.device.start", json!({}), 30)?;
+}
+
+/// Signs in with a provider the user picks, or a saved account, until one of them works. `None`
+/// when the user backed out, which only `adding` another account allows.
+fn sign_in(call: &Call<'_>, quit: &AtomicBool, send: &dyn Fn(Progress), adding: bool) -> Result<Option<Value>, String> {
+    // A lone provider needs no question, unless the answer may be to go back.
+    let mut ask = adding;
+    let mut problem = None;
+    loop {
+        let provider = match choose_provider(call, quit, send, (ask, adding), problem.take())? {
+            ProviderPrompt::Pick(provider) => provider,
+            ProviderPrompt::Saved(user_id) => {
+                match switch_account(call, &user_id) {
+                    Ok(session) if !session["session"].is_null() => return Ok(Some(session)),
+                    Ok(_) => problem = Some(tr!("That account's sign-in has expired. Sign in again.", "El inicio de sesión de esa cuenta venció. Inicia sesión otra vez.").to_owned()),
+                    Err(error) => problem = Some(error),
+                }
+                ask = true;
+                continue;
+            }
+            ProviderPrompt::Retry | ProviderPrompt::Cancel => return Ok(None),
+        };
+        match device_sign_in(call, quit, send, &provider) {
+            Ok(Some(session)) => return Ok(Some(session)),
+            Ok(None) => {}
+            Err(error) if quit.load(Ordering::Relaxed) => return Err(error),
+            Err(error) => problem = Some(error),
+        }
+        ask = true;
+    }
+}
+
+/// The device-code flow with one provider; `None` when the user went back.
+fn device_sign_in(call: &Call<'_>, quit: &AtomicBool, send: &dyn Fn(Progress), provider: &str) -> Result<Option<Value>, String> {
+    // An empty id leaves the choice to the core.
+    let params = if provider.is_empty() { json!({}) } else { json!({ "providerIdpId": provider }) };
+    let attempt = call("auth.device.start", params, 30)?;
     let attempt_id = attempt["attemptId"].clone();
     let text = |key: &str| attempt[key].as_str().unwrap_or("").to_owned();
+    let (cancel, cancelled) = std::sync::mpsc::channel();
     send(Progress::SignIn {
         code: text("userCode"),
         uri: text("verificationUri"),
         uri_complete: text("verificationUriComplete"),
+        cancel,
     });
     let mut wait = Duration::from_secs(attempt["intervalSeconds"].as_u64().unwrap_or(5));
     loop {
-        if sleep_unless_quit(wait, quit) {
-            let _ = call("auth.device.cancel", json!({"attemptId": attempt_id}), 10);
-            return Err("Sign-in was cancelled".into());
+        let until = std::time::Instant::now() + wait;
+        while std::time::Instant::now() < until {
+            let back = cancelled.try_recv().is_ok();
+            let quitting = sleep_unless_quit(Duration::from_millis(100), quit);
+            if back || quitting {
+                let _ = call("auth.device.cancel", json!({"attemptId": attempt_id}), 10);
+                return if quitting { Err("Sign-in was cancelled".into()) } else { Ok(None) };
+            }
         }
         let poll = call("auth.device.poll", json!({"attemptId": attempt_id}), 30)?;
         match poll["status"].as_str() {
@@ -233,8 +467,99 @@ fn signed_in_session(call: &Call<'_>, quit: &AtomicBool, send: &dyn Fn(Progress)
             }
         }
     }
-    send(Progress::Starting("Signing in".into()));
-    call("auth.device.complete", json!({"attemptId": attempt_id, "staySignedIn": true}), 30)
+    send(Progress::Starting(tr!("Signing in", "Iniciando sesión").into()));
+    call("auth.device.complete", json!({"attemptId": attempt_id, "staySignedIn": true}), 30).map(Some)
+}
+
+/// Picks the sign-in provider before the device-code flow. With a single provider, healthy
+/// discovery and nothing else to offer it answers by itself; otherwise it asks the UI and waits.
+/// Never returns [`ProviderPrompt::Retry`].
+fn choose_provider(
+    call: &Call<'_>,
+    quit: &AtomicBool,
+    send: &dyn Fn(Progress),
+    (ask, adding): (bool, bool),
+    mut problem: Option<String>,
+) -> Result<ProviderPrompt, String> {
+    // While adding, the current account is one of these too, and Cancel already keeps it.
+    let saved = if adding { Vec::new() } else { saved_accounts(call, None) };
+    loop {
+        if quit.load(Ordering::Relaxed) {
+            return Err("Sign-in was cancelled".into());
+        }
+        let (providers, degraded) = discover_providers(call)?;
+        let problem = problem.take().or(degraded);
+        if providers.len() <= 1 && saved.is_empty() && !ask && problem.is_none() {
+            return Ok(ProviderPrompt::Pick(providers.into_iter().next().map(|p| p.idp_id).unwrap_or_default()));
+        }
+        let (reply, answer) = std::sync::mpsc::channel();
+        send(Progress::ChooseProvider { providers, saved: saved.clone(), problem, adding, reply });
+        match answer.recv() {
+            Ok(ProviderPrompt::Retry) => continue,
+            Ok(prompt) => return Ok(prompt),
+            Err(_) => return Err("Sign-in was cancelled".into()),
+        }
+    }
+}
+
+/// The services this build is mostly used with, by the core's provider code; they lead the list.
+const FIRST_PROVIDERS: [&str; 2] = ["DIG", "NVIDIA"];
+
+/// The providers `auth.providers.list` reports (all of them worldwide), [`FIRST_PROVIDERS`] first
+/// and the rest by name, and a message when the list came back degraded (discovery failed and only
+/// cached or fallback entries remain). A degraded list is surfaced to the user rather than used to
+/// sign in silently.
+fn discover_providers(call: &Call<'_>) -> Result<(Vec<ProviderChoice>, Option<String>), String> {
+    let discovery = call("auth.providers.list", json!({}), 30)?;
+    let mut providers = discovery["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|provider| {
+            let idp_id = provider["idpId"].as_str()?.to_owned();
+            let code = provider["code"].as_str().unwrap_or_default().to_owned();
+            let display_name = provider["displayName"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .map_or_else(|| code.clone(), str::to_owned);
+            Some(ProviderChoice { idp_id, code, display_name })
+        })
+        .collect::<Vec<_>>();
+    providers.sort_by_key(|provider| {
+        let first = FIRST_PROVIDERS.iter().position(|code| provider.code.eq_ignore_ascii_case(code));
+        (first.unwrap_or(FIRST_PROVIDERS.len()), provider.display_name.to_lowercase())
+    });
+    let degraded = (discovery["discovery"]["state"] == "degraded").then(|| {
+        discovery["discovery"]["message"]
+            .as_str()
+            .filter(|message| !message.is_empty())
+            .unwrap_or(tr!("The sign-in provider list couldn't be loaded.", "No se pudo cargar la lista de proveedores."))
+            .to_owned()
+    });
+    Ok((providers, degraded))
+}
+
+/// The launch/account scope the shell sends with each request. The core matches it by exact
+/// equality against its own `{generation, providerIdpId, userId}`, so this must carry exactly
+/// those three fields: any extra key makes `session.create` fail with "different account context".
+fn session_scope(session: &Value) -> Value {
+    json!({
+        "generation": session["generation"],
+        "userId": session["session"]["user"]["userId"],
+        "providerIdpId": session["session"]["provider"]["idpId"],
+    })
+}
+
+/// The provider's display name for the Settings line ("NVIDIA", "Digevo"), falling back to its
+/// code. Kept out of the scope so it never reaches the core.
+fn session_provider_name(session: &Value) -> String {
+    let provider = &session["session"]["provider"];
+    provider["displayName"]
+        .as_str()
+        .filter(|name| !name.is_empty())
+        .or_else(|| provider["code"].as_str())
+        .unwrap_or("")
+        .to_owned()
 }
 
 const PAGE: u64 = 100;
@@ -273,7 +598,7 @@ fn genre_names(definitions: &Value) -> HashMap<String, String> {
 
 fn game(value: &Value) -> Game {
     let text = |v: &Value| v.as_str().filter(|s| !s.is_empty()).map(str::to_owned);
-    let title = text(&value["title"]).unwrap_or_else(|| "Untitled".into());
+    let title = text(&value["title"]).unwrap_or_else(|| tr!("Untitled", "Sin título").into());
     Game {
         app_id: value["id"].clone(),
         art: text(&value["imageUrl"]).or_else(|| text(&value["keyArtUrl"])).or_else(|| text(&value["heroImageUrl"])),
@@ -366,5 +691,160 @@ mod tests {
     fn genre_names_come_from_the_definitions_section() {
         let names = genre_names(&json!({"genres": {"metadataKind": "genres", "items": [{"genre": "RPG", "label": "Role-Playing"}, {"genre": "X"}]}}));
         assert_eq!(names, HashMap::from([("RPG".to_owned(), "Role-Playing".to_owned())]));
+    }
+
+    #[test]
+    fn session_scope_carries_only_the_core_canonical_fields() {
+        // The core builds its scope as {generation, providerIdpId, userId} and compares by exact
+        // equality on launch; any extra key breaks session.create ("different account context").
+        let session = json!({
+            "generation": 7,
+            "session": {
+                "user": {"userId": "u-123", "displayName": "Someone"},
+                "provider": {"idpId": "dg", "code": "DIG", "displayName": "Digevo"},
+            },
+        });
+        let scope = session_scope(&session);
+        let object = scope.as_object().expect("scope is a JSON object");
+        let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["generation", "providerIdpId", "userId"]);
+        assert_eq!(scope["providerIdpId"], json!("dg"));
+        assert_eq!(scope["userId"], json!("u-123"));
+        assert_eq!(scope["generation"], json!(7));
+        // No provider code or display name leaks into the scope.
+        assert!(scope.get("providerCode").is_none());
+        assert!(scope.get("providerDisplayName").is_none());
+    }
+
+    #[test]
+    fn session_provider_name_prefers_display_name_then_code() {
+        let with_name = json!({"session": {"provider": {"code": "DIG", "displayName": "Digevo"}}});
+        assert_eq!(session_provider_name(&with_name), "Digevo");
+        let code_only = json!({"session": {"provider": {"code": "DIG", "displayName": ""}}});
+        assert_eq!(session_provider_name(&code_only), "DIG");
+        let bare = json!({"session": {"provider": {}}});
+        assert_eq!(session_provider_name(&bare), "");
+    }
+
+    #[test]
+    fn the_usual_providers_lead_the_list() {
+        let listed = json!([
+            {"idpId": "nv", "code": "NVIDIA", "displayName": "NVIDIA"},
+            {"idpId": "kd", "code": "KDD", "displayName": "au"},
+            {"idpId": "zn", "code": "ZAI", "displayName": "Zain"},
+            {"idpId": "dg", "code": "DIG", "displayName": "Digevo"},
+            {"idpId": "ab", "code": "ABY", "displayName": ""},
+        ]);
+        let (providers, degraded) = discover_providers(&core(listed, "ready", json!([]))).unwrap();
+        let names: Vec<&str> = providers.iter().map(|p| p.display_name.as_str()).collect();
+        assert_eq!(names, ["Digevo", "NVIDIA", "ABY", "au", "Zain"]);
+        assert!(degraded.is_none());
+        let (_, degraded) = discover_providers(&core(nvidia_only(), "degraded", json!([]))).unwrap();
+        assert_eq!(degraded.as_deref(), Some("unreachable"));
+    }
+
+    /// A core with these providers and one saved account, if any.
+    fn core(providers: Value, state: &str, saved: Value) -> impl Fn(&str, Value, u64) -> Result<Value, String> {
+        let state = state.to_owned();
+        move |method, _, _| {
+            Ok(match method {
+                "auth.providers.list" => json!({
+                    "providers": providers,
+                    "defaultProviderIdpId": "nv",
+                    "discovery": {"state": state, "message": "unreachable"},
+                }),
+                "auth.accounts.list" => json!({"accounts": saved}),
+                other => panic!("unexpected call {other}"),
+            })
+        }
+    }
+
+    fn nvidia_only() -> Value {
+        json!([{"idpId": "nv", "code": "NVIDIA", "displayName": "NVIDIA"}])
+    }
+
+    fn nvidia_and_digevo() -> Value {
+        json!([
+            {"idpId": "nv", "code": "NVIDIA", "displayName": "NVIDIA"},
+            {"idpId": "dg", "code": "DIG", "displayName": "Digevo"},
+        ])
+    }
+
+    #[test]
+    fn choose_provider_takes_the_only_provider_without_prompting() {
+        let send = |_: Progress| panic!("a single provider must not prompt the user");
+        let call = core(nvidia_only(), "ready", json!([]));
+        let chosen = choose_provider(&call, &AtomicBool::new(false), &send, (false, false), None).unwrap();
+        assert!(matches!(chosen, ProviderPrompt::Pick(idp) if idp == "nv"));
+    }
+
+    #[test]
+    fn choose_provider_prompts_when_several_and_returns_the_pick() {
+        let send = |progress: Progress| {
+            if let Progress::ChooseProvider { providers, reply, .. } = progress {
+                let partner = providers.iter().find(|p| p.code == "DIG").unwrap().idp_id.clone();
+                reply.send(ProviderPrompt::Pick(partner)).unwrap();
+            }
+        };
+        let call = core(nvidia_and_digevo(), "ready", json!([]));
+        let chosen = choose_provider(&call, &AtomicBool::new(false), &send, (false, false), None).unwrap();
+        assert!(matches!(chosen, ProviderPrompt::Pick(idp) if idp == "dg"));
+    }
+
+    #[test]
+    fn choose_provider_prompts_on_degraded_discovery_even_with_one_provider() {
+        let prompted = std::cell::Cell::new(false);
+        let send = |progress: Progress| {
+            if let Progress::ChooseProvider { problem, reply, .. } = progress {
+                prompted.set(problem.is_some());
+                reply.send(ProviderPrompt::Pick("nv".into())).unwrap();
+            }
+        };
+        let call = core(nvidia_only(), "degraded", json!([]));
+        choose_provider(&call, &AtomicBool::new(false), &send, (false, false), None).unwrap();
+        assert!(prompted.get(), "degraded discovery must not sign in silently");
+    }
+
+    #[test]
+    fn a_saved_account_is_offered_next_to_the_providers_but_not_while_adding() {
+        let offered = std::cell::RefCell::new(Vec::new());
+        let send = |progress: Progress| {
+            if let Progress::ChooseProvider { saved, reply, .. } = progress {
+                offered.borrow_mut().push(saved);
+                reply.send(ProviderPrompt::Cancel).unwrap();
+            }
+        };
+        let call = core(nvidia_and_digevo(), "ready", json!([{"userId": "u1", "displayName": "Ana", "providerCode": "DIG"}]));
+        let quit = AtomicBool::new(false);
+        choose_provider(&call, &quit, &send, (false, false), None).unwrap();
+        choose_provider(&call, &quit, &send, (true, true), None).unwrap();
+        let ana = SavedAccount { user_id: "u1".into(), name: "Ana".into(), provider: "Digevo".into() };
+        assert_eq!(ana.label(), "Ana (Digevo)");
+        assert_eq!(*offered.borrow(), [vec![ana], vec![]]);
+    }
+
+    #[test]
+    fn saved_accounts_leave_out_the_active_one() {
+        let saved = json!([
+            {"userId": "u1", "displayName": "Ana", "providerCode": "DIG"},
+            {"userId": "u2", "displayName": "", "providerCode": "NVIDIA"},
+        ]);
+        let others = saved_accounts(&core(nvidia_only(), "ready", saved), Some("u1"));
+        assert_eq!(others, [SavedAccount { user_id: "u2".into(), name: "Account".into(), provider: "NVIDIA".into() }]);
+    }
+
+    #[test]
+    fn a_failed_library_is_reported_and_not_fatal() {
+        let call = |_: &str, _: Value, _: u64| -> Result<Value, String> { Err("unreachable".into()) };
+        let seen = std::cell::RefCell::new(Vec::new());
+        show_library(&call, &|progress| seen.borrow_mut().push(matches!(progress, Progress::LibraryFailed(_))));
+        assert_eq!(*seen.borrow(), [true]);
+    }
+
+    #[test]
+    fn regions_need_a_name_and_an_address() {
+        let listed = json!({"regions": [{"name": "Bogota", "url": "https://bog.example/"}, {"name": "", "url": "https://x/"}, {"name": "y"}]});
+        assert_eq!(regions(&listed), [Region { name: "Bogota".into(), url: "https://bog.example/".into() }]);
     }
 }

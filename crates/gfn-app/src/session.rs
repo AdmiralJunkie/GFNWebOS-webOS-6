@@ -14,6 +14,7 @@ use opennow_streamer_core::Engine;
 use opennow_streamer_protocol::Command;
 use serde_json::{Value, json};
 
+use crate::lang::{self, Language, tr};
 use crate::{Update, Updates};
 use crate::settings::StreamSettings;
 
@@ -114,6 +115,8 @@ pub struct Launch {
     pub title: String,
     pub scope: Value,
     pub settings: StreamSettings,
+    /// The provider's `idpId` and the address of the region to play from, empty for automatic.
+    pub region: Option<(String, String)>,
 }
 
 /// Ends the session it was handed out for; the thread then tears down and reports `Ended`.
@@ -173,11 +176,19 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
     for (key, value) in launch.settings.core_settings() {
         call("settings.set", json!({"key": key, "value": value}), 10)?;
     }
-    send(Progress::Status("Requesting a cloud seat".into()));
+    if let Some((provider, url)) = &launch.region {
+        // The game can still be played from the region the service picks.
+        if let Err(error) = call("settings.set", json!({"key": "region", "value": url, "providerIdpId": provider}), 10) {
+            eprintln!("region: {error}");
+        }
+    }
+    send(Progress::Status(tr!("Requesting a cloud seat", "Pidiendo un lugar en la nube").into()));
+    let language = game_language(&call, &launch.variant);
+    call("settings.set", json!({"key": "gameLanguage", "value": language}), 10)?;
     let request = json!({
         "appId": launch.variant, "variantId": launch.variant, "catalogAppId": launch.catalog_app_id,
         "scope": launch.scope, "title": launch.title, "accountLinked": true,
-        "supportsInGameSettingsPersistence": false, "appLaunchMode": "default",
+        "supportsInGameSettingsPersistence": false, "appLaunchMode": if launch.settings.big_picture { "gamepadFriendly" } else { "default" },
         "runtimeCapabilities": capabilities, "maxEntitledFps": 0,
     });
     let created = match core.request_unless("session.create", request.clone(), Duration::from_secs(60), quit) {
@@ -201,7 +212,8 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
     let mut seat = Seat { call: &call, release: &release, session: created["session"].clone(), stopped: false };
 
     let Some(ready_session) = seat.wait_until_ready(quit, send)? else { return seat.stop() };
-    send(Progress::Status("Connecting".into()));
+    send(Progress::Status(tr!("Connecting", "Conectando").into()));
+    let _quiet = if crate::TV { gfn_luna::wifi::Quiet::start() } else { None };
     let prepared = call("streamer.prepare", json!({"session": ready_session, "runtimeCapabilities": capabilities}), 15)?;
     let context = &prepared["context"];
     send(Progress::Profile(Profile::from_context(context)));
@@ -213,6 +225,26 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
     let stopped = seat.stop();
     let _ = engine.handle(command(json!({"type": "shutdown"}))?);
     outcome.and(stopped)
+}
+
+/// The service sets the game's language up from the one the session asks for, so ask only for one
+/// the game is offered in.
+fn game_language(call: &Call<'_>, variant: &str) -> String {
+    let language = lang::current();
+    if language == Language::English {
+        return lang::game_language(language, &[]);
+    }
+    let started = std::time::Instant::now();
+    let offered = match call("catalog.game.get", json!({"variantId": variant}), 4) {
+        Ok(found) => lang::offered_languages(&found["game"], variant),
+        Err(error) => {
+            eprintln!("game languages: {error}");
+            Vec::new()
+        }
+    };
+    let chosen = lang::game_language(language, &offered);
+    println!("game language: {chosen} (offered: {}; asked in {:?})", offered.join(", "), started.elapsed());
+    chosen
 }
 
 fn describe(error: &gfn_core_client::Error) -> String {
@@ -239,13 +271,13 @@ fn take_over_existing(call: &Call<'_>, request: Value, send: &Report<'_>) -> Res
     match answer.recv().unwrap_or(Takeover::Cancel) {
         Takeover::Cancel => Ok(None),
         Takeover::Resume => {
-            send(Progress::Status("Resuming your session".into()));
+            send(Progress::Status(tr!("Resuming your session", "Continuando tu sesión").into()));
             call("session.claim", json!({"sessionId": id}), 60).map(Some)
         }
         Takeover::Replace => {
-            send(Progress::Status("Ending the running session".into()));
+            send(Progress::Status(tr!("Ending the running session", "Cerrando la sesión abierta").into()));
             call("session.stop", json!({"sessionId": id, "streamingBaseUrl": existing["streamingBaseUrl"]}), 35)?;
-            send(Progress::Status("Requesting a cloud seat".into()));
+            send(Progress::Status(tr!("Requesting a cloud seat", "Pidiendo un lugar en la nube").into()));
             call("session.create", request, 60).map(Some)
         }
     }
@@ -268,13 +300,13 @@ fn take_over_local(call: &Call<'_>, request: Value, send: &Report<'_>) -> Result
     match answer.recv().unwrap_or(Takeover::Cancel) {
         Takeover::Cancel => Ok(None),
         Takeover::Resume => {
-            send(Progress::Status("Resuming your session".into()));
+            send(Progress::Status(tr!("Resuming your session", "Continuando tu sesión").into()));
             call("session.poll", json!({"sessionId": id, "streamingBaseUrl": base}), 30).map(Some)
         }
         Takeover::Replace => {
-            send(Progress::Status("Ending the running session".into()));
+            send(Progress::Status(tr!("Ending the running session", "Cerrando la sesión abierta").into()));
             call("session.stop", json!({"sessionId": id, "streamingBaseUrl": base}), 35)?;
-            send(Progress::Status("Requesting a cloud seat".into()));
+            send(Progress::Status(tr!("Requesting a cloud seat", "Pidiendo un lugar en la nube").into()));
             call("session.create", request, 60).map(Some)
         }
     }
@@ -311,7 +343,7 @@ impl Seat<'_> {
                 2 | 3 if queue <= 0 && !resuming => return Ok(Some(self.session.clone())),
                 7.. => return Err(format!("The session ended (status {status}): {}", self.session["error"])),
                 _ if queue <= 0 && last_queue.is_some() => {
-                    send(Progress::Status("Preparing your game".into()));
+                    send(Progress::Status(tr!("Preparing your game", "Preparando tu juego").into()));
                     last_queue = None;
                 }
                 _ => {}

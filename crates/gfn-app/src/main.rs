@@ -1,6 +1,7 @@
 //! GeForce NOW for LG webOS.
 //!
 //!     gfn-app [--core PATH] [--data-dir DIR] [--codec C] [--max-bitrate MBPS] [--verbose]
+//!             [--language en|es]
 //!             [--screenshot FILE.png [--screenshot-after SECONDS]] [--preview SCREEN]
 //!             [--window WxH]
 //!
@@ -22,8 +23,10 @@ mod art;
 mod bluetooth;
 mod crash;
 mod gfx;
+mod lang;
 mod qr;
 mod release;
+mod sandbox;
 mod screensaver;
 mod session;
 mod settings;
@@ -106,7 +109,7 @@ fn config(args: &[String]) -> Result<account::Config, String> {
     Ok(account::Config { core, data_dir, verbose })
 }
 
-/// The saved streaming settings, with `--codec` and `--max-bitrate` overriding them for this run.
+/// The saved streaming settings, with `--codec`, `--max-bitrate` and `--language` overriding them for this run.
 fn stream_settings(args: &[String], path: &std::path::Path) -> Result<settings::StreamSettings, String> {
     let mut stream = settings::StreamSettings::load(path);
     if let Some(codec) = flag(args, "--codec") {
@@ -115,6 +118,10 @@ fn stream_settings(args: &[String], path: &std::path::Path) -> Result<settings::
     if let Some(value) = flag(args, "--max-bitrate") {
         stream.max_bitrate_mbps = value.parse().map_err(|_| format!("--max-bitrate {value}: not a whole number"))?;
     }
+    if let Some(code) = flag(args, "--language") {
+        stream.language = lang::Language::from_code(code).ok_or_else(|| format!("--language {code}: expected en or es"))?;
+    }
+    lang::set(stream.language);
     Ok(stream)
 }
 
@@ -196,6 +203,11 @@ fn run(args: &[String]) -> Result<(), String> {
     let config = config(args)?;
     println!("gfn-webos {} {} {}", release::VERSION, release::COMMIT, release::COMMIT_DATE);
     println!("data directory: {}", config.data_dir.display());
+    if TV {
+        println!("decodes AV1: {}", settings::tv_decodes_av1());
+        // Before SDL, which crashes on these TVs without the device.
+        sandbox::repair_if_needed();
+    }
     let settings_path = settings::StreamSettings::path(&config.data_dir);
     let stream_settings = stream_settings(args, &settings_path)?;
     let sdl = gfn_sdl::Sdl::init(gfn_sdl::INIT_VIDEO | gfn_sdl::INIT_AUDIO | gfn_sdl::INIT_GAMECONTROLLER)?;
@@ -285,7 +297,7 @@ fn run(args: &[String]) -> Result<(), String> {
         // controller keepalive, leaving the CPU to the video, audio and network threads.
         let idle_wait = match (app.is_streaming(), frames.is_some()) {
             (true, true) => 0,
-            (true, false) if TV => STREAM_WAIT_MS,
+            (true, false) if TV && !input.mouse_moving() => STREAM_WAIT_MS,
             _ => 8,
         };
         let mut next = if idle_wait == 0 { gfn_sdl::poll_event() } else { gfn_sdl::wait_event(idle_wait) };
@@ -350,8 +362,14 @@ fn run(args: &[String]) -> Result<(), String> {
             app.update(update, &mut input);
         }
         controller_use.streaming(app.is_streaming());
+        if app.take_mouse_toggle() {
+            input.set_mouse_mode(!input.mouse_mode());
+        }
         if app.stream_has_input() {
             input.tick();
+        }
+        if app.is_streaming() && preview.is_none() {
+            app.show_mouse(input.mouse_mode(), input.mouse_position(1920, 1080));
         }
         app.poll_keyboard(&window);
         let wanted = if app.stream_has_input() { input.pointer() } else { Pointer::Free };
@@ -438,8 +456,10 @@ fn backend(audio: Option<Arc<AudioOut>>) -> (SinkBackend, Option<Frames>) {
         }
         starfish(config)
     });
-    // AV1 is claimed on every TV, as the Settings screen warns: older decoders refuse it at Load.
-    let codecs = vec![gfn_sink::MediaVideoCodec::H264, gfn_sink::MediaVideoCodec::H265, gfn_sink::MediaVideoCodec::Av1];
+    let mut codecs = vec![gfn_sink::MediaVideoCodec::H264, gfn_sink::MediaVideoCodec::H265];
+    if settings::tv_decodes_av1() {
+        codecs.push(gfn_sink::MediaVideoCodec::Av1);
+    }
     // The C9 panel is HDR10; the player takes HDR from the stream's own VUI and SEI.
     let backend = SinkBackend::new("starfish", "webos", codecs, decoder, audio).with_hdr(vec![gfn_sink::MediaVideoCodec::H265]);
     (backend, None)

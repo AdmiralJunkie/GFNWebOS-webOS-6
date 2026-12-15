@@ -190,7 +190,7 @@ impl Library {
         self.genre_names.get(code).cloned().unwrap_or_else(|| title_case(code))
     }
 
-    /// "All genres" first, then each genre in the library with its number of games, most first.
+    /// tr!("All genres", "Todos los géneros") first, then each genre in the library with its number of games, most first.
     /// Counted over the whole library so they stay put while a search is typed.
     fn genre_rows(&self) -> Vec<(Option<String>, usize)> {
         let mut rows = vec![(None, self.games.len())];
@@ -289,19 +289,19 @@ impl Library {
 
     fn hint(&self, typing: bool) -> &'static str {
         if typing {
-            return if TV { "Type to search     Back  Done" } else { "Type to search     Enter  Done" };
+            return if TV { tr!("Type to search     Back  Done", "Escribe para buscar     Atrás  Listo") } else { tr!("Type to search     Enter  Done", "Escribe para buscar     Enter  Listo") };
         }
         if self.genre_menu.is_some() {
-            return "Up/Down  Move     OK  Apply     Back  Close";
+            return tr!("Up/Down  Move     OK  Apply     Back  Close", "Arriba/Abajo  Mover     OK  Aplicar     Atrás  Cerrar");
         }
         match self.focus {
-            Focus::Grid => "OK  Details     Green  Play     Back  Exit",
-            Focus::Header(_) => "OK  Open     Back  Exit",
+            Focus::Grid => tr!("OK  Details     Green  Play     Back  Exit", "OK  Detalles     Verde  Jugar     Atrás  Salir"),
+            Focus::Header(_) => tr!("OK  Open     Back  Exit", "OK  Abrir     Atrás  Salir"),
             Focus::Toolbar(index) => match TOOLS[index] {
-                Tool::Search if self.query.is_empty() => "OK  Search     Back  Exit",
-                Tool::Search => "OK  Edit the search     Back  Clear it",
-                Tool::Genre => "OK  Choose a genre     Back  Exit",
-                Tool::Sort => "OK  Change the order     Back  Exit",
+                Tool::Search if self.query.is_empty() => tr!("OK  Search     Back  Exit", "OK  Buscar     Atrás  Salir"),
+                Tool::Search => tr!("OK  Edit the search     Back  Clear it", "OK  Editar la búsqueda     Atrás  Borrarla"),
+                Tool::Genre => tr!("OK  Choose a genre     Back  Exit", "OK  Elegir un género     Atrás  Salir"),
+                Tool::Sort => tr!("OK  Change the order     Back  Exit", "OK  Cambiar el orden     Atrás  Salir"),
             },
         }
     }
@@ -442,7 +442,7 @@ impl App {
         Rect::new(MARGIN + col as f32 * (TILE_W + gap), GRID_TOP + row as f32 * ROW_H - self.library.scroll, TILE_W, TILE_H)
     }
 
-    /// Left to right, ending with the user's name.
+    /// Left to right, ending with the accounts.
     fn header_buttons(&self) -> Vec<(Rect, String, Header)> {
         let mut right = CANVAS_W - MARGIN;
         let mut buttons: Vec<_> = self
@@ -452,13 +452,10 @@ impl App {
             .rev()
             .map(|&button| {
                 let label = match (button, self.controllers.connected()) {
-                    (Header::Account, _) if self.user.is_empty() => "Account".to_owned(),
-                    (Header::Account, _) => self.user.clone(),
                     (Header::Controllers, n @ 1..) => n.to_string(),
                     _ => String::new(),
                 };
                 let w = match button {
-                    Header::Account => self.painter.text_width(&label, 28.0, true) + 64.0,
                     _ if label.is_empty() => 60.0,
                     _ => 60.0 + self.painter.text_width(&label, 28.0, true) + 24.0,
                 };
@@ -475,15 +472,15 @@ impl App {
     /// In `TOOLS` order.
     fn toolbar_buttons(&self) -> Vec<(Rect, String)> {
         let library = &self.library;
-        let search = if library.query.is_empty() { "Search games".to_owned() } else { library.query.clone() };
-        let genre = library.genre.as_deref().map_or_else(|| "All".to_owned(), |genre| library.genre_label(genre));
+        let search = if library.query.is_empty() { tr!("Search games", "Buscar juegos").to_owned() } else { library.query.clone() };
+        let genre = library.genre.as_deref().map_or_else(|| tr!("All", "Todos").to_owned(), |genre| library.genre_label(genre));
         let sort = match library.sort {
-            Sort::Recent => "Recently played",
+            Sort::Recent => tr!("Recently played", "Jugados recientemente"),
             Sort::Title => "A–Z",
         };
         let mut buttons = vec![(Rect::new(MARGIN, TOOLBAR_Y, SEARCH_W, TOOLBAR_H), search)];
         let mut x = MARGIN + SEARCH_W + 20.0;
-        for label in [format!("Genre: {genre}  ⌄"), format!("Sort: {sort}")] {
+        for label in [trf!("Genre: {genre}  ⌄", "Género: {genre}  ⌄"), trf!("Sort: {sort}", "Orden: {sort}")] {
             let w = self.painter.text_width(&label, TOOL_SIZE, true) + 48.0;
             buttons.push((Rect::new(x, TOOLBAR_Y, w, TOOLBAR_H), label));
             x += w + 20.0;
@@ -507,7 +504,7 @@ impl App {
             .map(|(slot, (index, (genre, count)))| GenreRow {
                 rect: Rect::new(anchor.x, top + slot as f32 * GENRE_ROW_H, GENRE_MENU_W, GENRE_ROW_H - 8.0),
                 index,
-                label: genre.as_deref().map_or_else(|| "All genres".to_owned(), |genre| self.library.genre_label(genre)),
+                label: genre.as_deref().map_or_else(|| tr!("All genres", "Todos los géneros").to_owned(), |genre| self.library.genre_label(genre)),
                 count,
                 active: genre == self.library.genre,
             })
@@ -521,7 +518,7 @@ impl App {
                 self.screen = Screen::Settings;
             }
             Header::Controllers => self.open_controllers(),
-            Header::Account => self.menu = Some(sign_out_menu(&self.user)),
+            Header::Account => self.open_accounts(),
             Header::Update => self.open_notes(),
         }
         self.dirty = true;
@@ -641,7 +638,7 @@ impl App {
                 Header::Update => icon_button(p, window, rect, Icon::Update, &label, focused, ACCENT),
                 Header::Settings => icon_button(p, window, rect, Icon::Cog, &label, focused, TEXT),
                 Header::Controllers => icon_button(p, window, rect, Icon::Controller, &label, focused, TEXT),
-                Header::Account => button(p, window, rect, &label, focused),
+                Header::Account => icon_button(p, window, rect, Icon::Person, &label, focused, TEXT),
             }
         }
         for (index, (rect, label)) in tools.into_iter().enumerate() {
@@ -662,18 +659,18 @@ impl App {
         }
         let (shown, total) = (self.library.view.len(), self.library.games.len());
         if total > 0 {
-            let count = if shown == total { format!("{total} games") } else { format!("{shown} of {total} games") };
+            let count = if shown == total { trf!("{total} games", "{total} juegos") } else { trf!("{shown} of {total} games", "{shown} de {total} juegos") };
             let bar = Rect::new(0.0, TOOLBAR_Y, 0.0, TOOLBAR_H);
             p.text(window, &count, CANVAS_W - MARGIN, text_top(bar, TOOL_SIZE), TOOL_SIZE, DIM, false, Align::Right);
         }
         if total == 0 {
-            p.text(window, "Your library is empty", CANVAS_W / 2.0, 440.0, 44.0, TEXT, true, Align::Center);
-            p.text(window, "Add games at play.geforcenow.com and they will show up here.", CANVAS_W / 2.0, 510.0, 30.0, DIM, false, Align::Center);
+            p.text(window, tr!("Your library is empty", "Tu biblioteca está vacía"), CANVAS_W / 2.0, 440.0, 44.0, TEXT, true, Align::Center);
+            p.text(window, tr!("Add games at play.geforcenow.com and they will show up here.", "Agrega juegos en play.geforcenow.com y aparecerán aquí."), CANVAS_W / 2.0, 510.0, 30.0, DIM, false, Align::Center);
             return;
         }
         if shown == 0 {
-            p.text(window, "No games match", CANVAS_W / 2.0, 480.0, 44.0, TEXT, true, Align::Center);
-            p.text(window, "Clear the search or choose All genres.", CANVAS_W / 2.0, 550.0, 30.0, DIM, false, Align::Center);
+            p.text(window, tr!("No games match", "Ningún juego coincide"), CANVAS_W / 2.0, 480.0, 44.0, TEXT, true, Align::Center);
+            p.text(window, tr!("Clear the search or choose All genres.", "Borra la búsqueda o elige Todos los géneros."), CANVAS_W / 2.0, 550.0, 30.0, DIM, false, Align::Center);
             self.draw_genre_menu(window);
             return;
         }
@@ -768,10 +765,10 @@ impl App {
     }
 
     /// Developer aid: the library with sample games and no core. The covers come from
-    /// `.claude/design/images/<folder>/game_box_art.jpg` (not committed); a game without one shows
+    /// `.preview-art/<folder>/game_box_art.jpg` (not committed); a game without one shows
     /// its title.
     pub(super) fn preview_library(&mut self, genre_menu: bool) {
-        let images = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.claude/design/images");
+        let images = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.preview-art");
         let sample = |title: &str, folder: &str, genres: &[&str], hdr: bool| Game {
             app_id: Value::from(title),
             title: title.to_owned(),

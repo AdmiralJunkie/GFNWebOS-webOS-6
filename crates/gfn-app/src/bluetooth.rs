@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use gfn_luna::Reply;
 use serde_json::{Value, json};
 
+use crate::lang::{tr, trf};
 use crate::{Update, Updates};
 
 const SERVICE: &str = "luna://com.webos.service.bluetooth2";
@@ -351,7 +352,16 @@ impl Worker {
                 if ok {
                     return;
                 }
-                let message = format!("Couldn't {what}: {}", error_text(payload));
+                let message = {
+                    let what = match what {
+                        "disconnect" => tr!("disconnect", "desconectar"),
+                        "forget" => tr!("forget it", "olvidarlo"),
+                        "search" => tr!("search", "buscar"),
+                        "stop searching" => tr!("stop searching", "detener la búsqueda"),
+                        _ => tr!("cancel pairing", "cancelar el emparejamiento"),
+                    };
+                    trf!("Couldn't {what}: {}", "No se pudo {what}: {}", error_text(payload))
+                };
                 match address {
                     Some(address) => self.fail(&address, message),
                     None => {
@@ -381,7 +391,7 @@ impl Worker {
                 eprintln!("bluetooth: {address} asked for {request}");
                 self.retire(call);
                 self.once("adapter/cancelPairing", Some(address), "cancel pairing");
-                self.fail(address, "It asks for a code, which this app can't enter. Pair it from the TV's settings instead.".into());
+                self.fail(address, tr!("It asks for a code, which this app can't enter. Pair it from the TV's settings instead.", "Pide un código, que esta app no puede escribir. Emparéjalo desde la configuración de la TV.").into());
             }
             _ if !ok => {
                 self.retire(call);
@@ -430,11 +440,11 @@ impl Worker {
                 OpKind::Pairing => {
                     self.retire(op.call);
                     self.once("adapter/cancelPairing", Some(&address), "cancel pairing");
-                    self.fail(&address, "Pairing timed out. Put the controller back in pairing mode and try again.".into());
+                    self.fail(&address, tr!("Pairing timed out. Put the controller back in pairing mode and try again.", "El emparejamiento tardó demasiado. Pon el control en modo de emparejamiento e inténtalo de nuevo.").into());
                 }
                 OpKind::Connecting => {
                     self.retire(op.call);
-                    self.fail(&address, "It didn't connect. Make sure it's on and in range.".into());
+                    self.fail(&address, tr!("It didn't connect. Make sure it's on and in range.", "No se conectó. Revisa que esté encendido y cerca.").into());
                 }
                 OpKind::Disconnecting => {
                     self.ops.remove(&address);
@@ -503,7 +513,7 @@ fn error_text(payload: &Value) -> String {
     match (payload["errorText"].as_str(), payload["errorCode"].as_i64()) {
         (Some(text), _) => text.to_owned(),
         (None, Some(code)) => format!("error {code}"),
-        (None, None) => "the Bluetooth service refused".into(),
+        (None, None) => tr!("the Bluetooth service refused", "el servicio Bluetooth lo rechazó").into(),
     }
 }
 

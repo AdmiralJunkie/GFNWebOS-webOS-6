@@ -31,7 +31,13 @@ const VIEWER_THUMBS: usize = 7;
 const VIEWER_STRIP_Y: f32 = 884.0;
 /// Laid over the picture under the text, so the text reads whatever the picture is.
 const SHADE: Rgba = [14, 15, 18, 235];
-pub(super) const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// The short name of a month, 1 to 12.
+pub(super) fn month_name(month: u32) -> &'static str {
+    const ENGLISH: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const SPANISH: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
+    tr!(ENGLISH, SPANISH)[month as usize - 1]
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
@@ -116,13 +122,13 @@ impl Detail {
 
     fn hint(&self) -> &'static str {
         if self.viewer.is_some() {
-            return "Left/Right  Browse     Back  Close";
+            return tr!("Left/Right  Browse     Back  Close", "Izq./Der.  Ver más     Atrás  Cerrar");
         }
         match self.focus {
-            Focus::Store => "Left/Right  Change the store     Back  Library",
-            Focus::Play => "OK  Play     Back  Library",
-            Focus::Screenshots => "OK  Screenshots     Green  Play     Back  Library",
-            Focus::Strip(_) => "OK  View     Green  Play     Back  Library",
+            Focus::Store => tr!("Left/Right  Change the store     Back  Library", "Izq./Der.  Cambiar de tienda     Atrás  Biblioteca"),
+            Focus::Play => tr!("OK  Play     Back  Library", "OK  Jugar     Atrás  Biblioteca"),
+            Focus::Screenshots => tr!("OK  Screenshots     Green  Play     Back  Library", "OK  Capturas     Verde  Jugar     Atrás  Biblioteca"),
+            Focus::Strip(_) => tr!("OK  View     Green  Play     Back  Library", "OK  Ver     Verde  Jugar     Atrás  Biblioteca"),
         }
     }
 }
@@ -153,7 +159,7 @@ fn store_name(code: &str) -> String {
         "XBOX" | "MICROSOFT" | "MICROSOFT_STORE" => "Xbox".into(),
         "GOG" => "GOG".into(),
         "BATTLENET" | "BATTLE_NET" => "Battle.net".into(),
-        "" => "Unknown store".into(),
+        "" => tr!("Unknown store", "Tienda desconocida").into(),
         _ => title_case(code),
     }
 }
@@ -197,16 +203,16 @@ fn today() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| (since.as_secs() / 86_400) as i64)
 }
 
-/// "Today", "Yesterday", "5 days ago", then the date. Dates are UTC, as NVIDIA sends them.
+/// tr!("Today", "Hoy"), tr!("Yesterday", "Ayer"), "5 days ago", then the date. Dates are UTC, as NVIDIA sends them.
 fn last_played_text(iso: &str, today: i64) -> Option<String> {
     let days = today - date_days(iso)?;
     Some(match days {
-        ..=0 => "Today".into(),
-        1 => "Yesterday".into(),
-        2..=13 => format!("{days} days ago"),
+        ..=0 => tr!("Today", "Hoy").into(),
+        1 => tr!("Yesterday", "Ayer").into(),
+        2..=13 => trf!("{days} days ago", "Hace {days} días"),
         _ => {
             let (year, month, day) = date_parts(iso)?;
-            format!("{day} {} {year}", MONTHS[month as usize - 1])
+            format!("{day} {} {year}", month_name(month))
         }
     })
 }
@@ -214,7 +220,7 @@ fn last_played_text(iso: &str, today: i64) -> Option<String> {
 fn facts(game: &Game, today: i64) -> Vec<(&'static str, String)> {
     let released = game.released.as_deref().and_then(date_parts).map(|(year, _, _)| year.to_string());
     let last_played = game.last_played.as_deref().and_then(|iso| last_played_text(iso, today));
-    [("Publisher", game.publisher.clone()), ("Developer", game.developer.clone()), ("Released", released), ("Last played", last_played)]
+    [(tr!("Publisher", "Editor"), game.publisher.clone()), (tr!("Developer", "Desarrollador"), game.developer.clone()), (tr!("Released", "Lanzamiento"), released), (tr!("Last played", "Última vez"), last_played)]
         .into_iter()
         .filter_map(|(label, value)| Some((label, value?)))
         .collect()
@@ -356,7 +362,7 @@ impl App {
         let store = Rect::new(MARGIN, BADGES_Y, self.painter.text_width(&store_label, BADGE_SIZE, true) + 40.0, BADGE_H);
         let play = Rect::new(MARGIN, BUTTONS_Y, 240.0, BUTTON_H);
         let screenshots = (!game.screenshots.is_empty()).then(|| {
-            Rect::new(play.x + play.w + 20.0, BUTTONS_Y, self.painter.text_width("Screenshots", 28.0, true) + 64.0, BUTTON_H)
+            Rect::new(play.x + play.w + 20.0, BUTTONS_Y, self.painter.text_width(tr!("Screenshots", "Capturas"), 28.0, true) + 64.0, BUTTON_H)
         });
         let last = (detail.strip_first + STRIP_SHOWN).min(game.screenshots.len());
         let strip = (detail.strip_first..last)
@@ -457,9 +463,9 @@ impl App {
         let genres = p.fit(&genres, 26.0, false, CANVAS_W - MARGIN - x - 8.0);
         p.text(window, &genres, x + 8.0, BADGES_Y + 8.0, 26.0, DIM, false, Align::Left);
 
-        button(p, window, layout.play, "Play", focus == Focus::Play);
+        button(p, window, layout.play, tr!("Play", "Jugar"), focus == Focus::Play);
         if let Some(rect) = layout.screenshots {
-            button(p, window, rect, "Screenshots", focus == Focus::Screenshots);
+            button(p, window, rect, tr!("Screenshots", "Capturas"), focus == Focus::Screenshots);
         }
 
         if let Some(description) = &game.description {
@@ -480,7 +486,7 @@ impl App {
 
         if let (Some((first, _)), Some((last, _))) = (layout.strip.first(), layout.strip.last()) {
             let count = game.screenshots.len();
-            let label = if count > STRIP_SHOWN { format!("Screenshots  ·  {}–{} of {count}", first + 1, last + 1) } else { "Screenshots".into() };
+            let label = if count > STRIP_SHOWN { trf!("Screenshots  ·  {}–{} of {count}", "Capturas  ·  {}–{} de {count}", first + 1, last + 1) } else { tr!("Screenshots", "Capturas").into() };
             p.text(window, &label, MARGIN, STRIP_Y - 44.0, 24.0, DIM, false, Align::Left);
         }
         for (rect, url, focused) in &thumbs {
@@ -532,7 +538,7 @@ impl App {
         };
         match ready(&full[0]) {
             Some(texture) => p.image(window, texture, Rect::new(0.0, 0.0, CANVAS_W, CANVAS_H), 255),
-            None => p.text(window, "Loading…", CANVAS_W / 2.0, 500.0, 34.0, DIM, false, Align::Center),
+            None => p.text(window, tr!("Loading…", "Cargando…"), CANVAS_W / 2.0, 500.0, 34.0, DIM, false, Align::Center),
         }
         p.fade(window, Rect::new(0.0, 0.0, CANVAS_W, 200.0), [0, 0, 0, 200], Fade::Down);
         p.fade(window, Rect::new(0.0, 760.0, CANVAS_W, CANVAS_H - 760.0), [0, 0, 0, 220], Fade::Up);
@@ -552,13 +558,14 @@ impl App {
     }
 
     /// Developer aid: Cyberpunk 2077's detail screen, with its catalog text and the artwork downloaded
-    /// into `.claude/design/images` (not committed); without it the screen shows no pictures.
+    /// into `.preview-art` (not committed); without it the screen shows no pictures.
     pub(super) fn preview_detail(&mut self, viewer: bool) {
         self.preview_library(false);
-        let images = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.claude/design/images/cyberpunk-2077");
+        let images = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.preview-art/cyberpunk-2077");
         let game = &mut self.library.games[0];
         game.hero = Some(format!("{images}/marquee_hero_image.jpg"));
-        game.screenshots = (1..=12).map(|i| format!("{images}/screenshots_{i:02}.jpg")).collect();
+        game.screenshots =
+            (1..=12).map(|i| format!("{images}/screenshots_{i:02}.jpg")).filter(|path| std::path::Path::new(path).exists()).collect();
         game.description = Some(
             "Cyberpunk 2077 is an open-world, action-adventure RPG set in the dark future of Night City — a dangerous \
              megalopolis obsessed with power, glamor, and ceaseless body modification."
