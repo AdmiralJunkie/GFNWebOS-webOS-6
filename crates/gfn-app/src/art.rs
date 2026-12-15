@@ -53,6 +53,13 @@ pub fn sized(url: &str, width: u32) -> String {
     }
 }
 
+/// A library cover at about the size its tile is drawn: the core asks for 900 pixels, which takes
+/// ten times the download and the storage. Only box art, whose shape is the tile's; a wide picture
+/// standing in for it would come too short to fill the tile.
+pub fn cover(url: &str, width: u32) -> String {
+    if url.contains("BOX_ART") { sized(url, width) } else { url.to_owned() }
+}
+
 /// Work for this thread, kept to what is on screen.
 #[derive(Default)]
 struct Pending {
@@ -239,6 +246,14 @@ mod tests {
         assert_eq!(sized(&format!("{base};w=900;f=jpg"), 320), format!("{base};w=320;f=jpg"));
         assert_eq!(sized(base, 320), format!("{base};w=320"));
         assert_eq!(sized("https://example.com/a.jpg;w=10", 320), "https://example.com/a.jpg;w=10");
+    }
+
+    #[test]
+    fn only_box_art_is_asked_for_at_tile_size() {
+        let base = "https://img.nvidiagrid.net/apps/1/ZZ";
+        assert_eq!(cover(&format!("{base}/GAME_BOX_ART_01.jpg;f=jpg;w=900"), 300), format!("{base}/GAME_BOX_ART_01.jpg;f=jpg;w=300"));
+        let wide = format!("{base}/KEY_ART_01.jpg;f=jpg;w=900");
+        assert_eq!(cover(&wide, 300), wide);
     }
 
     #[test]

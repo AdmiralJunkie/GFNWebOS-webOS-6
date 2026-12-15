@@ -330,7 +330,7 @@ impl App {
         self.want_art(url, w, h, radius);
     }
 
-    fn px(&self, units: f32) -> u32 {
+    pub(super) fn px(&self, units: f32) -> u32 {
         (units * self.painter.scale()).round() as u32
     }
 

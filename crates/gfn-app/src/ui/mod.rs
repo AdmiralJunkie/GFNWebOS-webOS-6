@@ -512,7 +512,12 @@ impl App {
                 self.library_language = lang::current();
                 self.screen = Screen::Starting(tr!("Loading your library", "Cargando tu biblioteca").into());
             }
-            account::Progress::Library(games) => {
+            account::Progress::Library(mut games) => {
+                // A little over the tile, so scaling it down keeps it sharp.
+                let width = self.px(library::TILE_W * 1.25);
+                for art in games.iter_mut().filter_map(|game| game.art.as_mut()) {
+                    *art = art::cover(art, width);
+                }
                 self.library.set_games(games);
                 self.screen = Screen::Library;
                 self.offer_update();
