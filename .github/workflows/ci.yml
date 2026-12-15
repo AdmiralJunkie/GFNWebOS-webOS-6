@@ -52,8 +52,6 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
       - uses: actions/cache@v4
         with:
           path: |
@@ -64,6 +62,7 @@ jobs:
       - run: scripts/apply-patches.sh
       - run: cargo test --workspace --features gfn-app/sim
       - run: cargo test --manifest-path vendor/OpenNOW/native/opennow-core/Cargo.toml --target-dir target/opennow-core-host
+      - run: cargo test --manifest-path vendor/OpenNOW/native/opennow-streamer/Cargo.toml --target-dir target/opennow-streamer-host
 
   ipk:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -76,8 +75,6 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
       - uses: actions/cache@v4
         with:
           path: |

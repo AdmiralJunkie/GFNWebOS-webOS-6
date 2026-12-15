@@ -4,3 +4,5 @@
 *.ttf binary
 *.otf binary
 *.jpg binary
+# Kept byte for byte as its authors published it.
+vendor/** -text

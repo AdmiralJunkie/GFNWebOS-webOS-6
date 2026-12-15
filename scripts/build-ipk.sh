@@ -10,7 +10,7 @@ cd "$root"
 "$root/scripts/apply-patches.sh"
 cargo "+$WEBOS_RUST_TOOLCHAIN" build "${WEBOS_CARGO_ARGS[@]}" --release -p gfn-app -p gfn-probe
 
-# opennow-core is its own package in the OpenNOW submodule. Its TV flags are given here rather
+# opennow-core is its own package, in vendor/OpenNOW. Its TV flags are given here rather
 # than inherited from this repo's .cargo/config.toml, which also exports a Starfish hook symbol
 # that only gfn-app defines (see that file for why each flag is needed).
 core_target="$root/target/opennow-core"

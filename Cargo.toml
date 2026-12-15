@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/*"]
-# The OpenNOW submodule's crates belong to its own workspaces.
+# OpenNOW's crates belong to its own workspaces.
 exclude = ["vendor"]
 resolver = "2"
 
