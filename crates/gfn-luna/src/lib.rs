@@ -2,6 +2,8 @@
 //!
 //! Only the TV has a bus; elsewhere [`Bus::open`] fails and callers fall back or go without.
 
+pub mod wifi;
+
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Mutex, OnceLock};
