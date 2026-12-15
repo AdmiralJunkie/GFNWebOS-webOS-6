@@ -34,7 +34,8 @@ Works on it:
 - streaming H.265 at 1080p60 over 2.4 GHz Wi-Fi, with every frame shown, no packet gaps and about
   55 ms display lag;
 - HDR games, including Cyberpunk 2077 switching between HDR and SDR as it starts;
-- Steam in Big Picture, mouse mode with a controller, BeamNG.drive and Call of Duty.
+- Steam in Big Picture, mouse mode with a controller, BeamNG.drive and Call of Duty;
+- updating itself through the Homebrew Channel, accounts and settings kept.
 
 ### LG OLED55C9PLA — tested by the upstream project
 
