@@ -1,323 +1,286 @@
-# gfn-webos
+<div align="center">
 
-An unofficial, native GeForce NOW client for LG webOS TVs. Not affiliated with NVIDIA or LG.
+<img src="pkg/icon.png" alt="GFNwebOS icon" width="96">
 
-It runs as a native app on the TV: no browser and no Chromium. It plays the stream through
-the TV's hardware decoder, and has a UI made for the remote and game controllers.
+# GFNwebOS
 
-![The library, filtered by genre](docs/screenshots/library.png)
+**A native GeForce NOW client for LG webOS TVs.**<br>
+No browser, no Chromium: the stream goes straight to the TV's hardware video decoder, with a
+couch-friendly UI made for the remote and game controllers.
 
-<p>
-  <img src="docs/screenshots/detail.png" alt="A game's details" width="49%">
-  <img src="docs/screenshots/signin.png" alt="Signing in with a code" width="49%">
-</p>
+[![CI](https://github.com/Maurxp/GFNwebOS/actions/workflows/ci.yml/badge.svg)](https://github.com/Maurxp/GFNwebOS/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/Maurxp/GFNwebOS?label=release)](https://github.com/Maurxp/GFNwebOS/releases/latest)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+![Platform: LG webOS](https://img.shields.io/badge/platform-LG%20webOS%204%2B-a50034)
+![Written in Rust](https://img.shields.io/badge/written%20in-Rust-b7410e)
 
-## What it is built on
+**English** · [Español](docs/README.es.md)
 
-- **[OpenNOW](https://github.com/OpenCloudGaming/OpenNOW)** (MIT), through our fork
-  [duffpl/OpenNOW](https://github.com/duffpl/OpenNOW), branch `webos`, vendored as the
-  `vendor/OpenNOW` submodule. From it we use:
-  - `opennow-core`: account sign-in, the library, sessions, the queue and settings, spoken to over
-    OpenNOW's JSON protocol;
-  - the NVST streaming engine (`opennow-streamer`): transport, audio and input.
+</div>
 
-  The fork adds:
-  - an embeddable webOS media platform for the streaming engine;
-  - a webOS build of the core. It saves credentials to a file, because the TV has no OS keyring;
-  - an option to report a desktop platform. Without it, the cloud PC never turns HDR on;
-  - a UDP receive thread for webOS only;
-  - extra library fields: RTX, Reflex and HDR per store version, description, age rating and
-    release date.
-- **[PlxNative](https://github.com/GLinnik21/plx-native)** (GPL-3.0-or-later), a native Plex
-  client for webOS. From it we use:
-  - the C bridge to the TV's Starfish media player (`native/starfish.c`, `native/starfish.h`);
-  - the `getauxval` shim for the TV's old glibc (`native/compat/getauxval.c`);
-  - the device-tested Starfish load payload, which `gfn-starfish` builds from;
-  - its notes on the remote's colour-key codes and on how webOS allocates decoder resources.
-- **[moonlight-tv](https://github.com/mariotaku/moonlight-tv)** and its media layer
-  [ss4s](https://github.com/mariotaku/ss4s). Its code isn't vendored, but we follow it closely:
-  - the Starfish settings that bring latency down: the `WEBRTC` contents type, timestamps from
-    when frames arrive, and a 1 MB source buffer;
-  - the optional NDL video path, which follows the call sequence of ss4s' `ndl-webos4` module.
+> [!IMPORTANT]
+> GFNwebOS is an **unofficial**, community project. It is not affiliated with, endorsed by or
+> sponsored by NVIDIA, LG Electronics, any GeForce NOW partner or any game publisher. You need your
+> own GeForce NOW membership. See the [disclaimer](#disclaimer-and-trademarks).
 
-This repository adds the TV side:
-- the UI and on-screen drawing;
-- input from the remote, Magic Remote, keyboard and Bluetooth controllers;
-- Bluetooth pairing through the TV's system services;
-- video output through Starfish or NDL;
-- the desktop simulator.
+![The library on an LG TV](docs/screenshots/en/library.jpg)
+
+## Contents
+
+- [Why GFNwebOS](#why-gfnwebos)
+- [Screenshots](#screenshots)
+- [Features](#features)
+- [Supported TVs](#supported-tvs)
+- [Installing](#installing)
+- [Updating](#updating)
+- [Building from source](#building-from-source)
+- [Documentation](#documentation)
+- [Roadmap and known gaps](#roadmap-and-known-gaps)
+- [Credits](#credits)
+- [Disclaimer and trademarks](#disclaimer-and-trademarks)
+- [License](#license)
+
+## Why GFNwebOS
+
+LG's TVs can open GeForce NOW in their web browser, but a browser on a TV's small ARM processor
+adds latency, drops frames and doesn't understand a game controller well. GFNwebOS is a native app
+written in Rust:
+
+- **Hardware decoding** through the TV's own media pipeline (Starfish), with H.264, H.265, AV1 and
+  HDR10, tuned for low latency.
+- **A UI drawn for a TV**: big tiles, focus that follows the remote's arrows, the Magic Remote as a
+  pointer, and colour-key shortcuts.
+- **Controllers first**: Bluetooth controllers pair from inside the app, and a controller can act as
+  a mouse for launchers that need one.
+- **Latin America ready**: Spanish interface, Spanish game descriptions, and sign-in through regional
+  GeForce NOW operators such as Digevo.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/en/detail.jpg" alt="A game's details"><br><sub><b>Game details</b>: description, badges, store version and screenshots</sub></td>
+    <td width="50%"><img src="docs/screenshots/en/accounts.jpg" alt="Who's playing? account picker"><br><sub><b>Who's playing?</b>: every saved account, with its provider</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/en/genres.jpg" alt="Genre filter"><br><sub><b>Search, genre filter and sort</b></sub></td>
+    <td><img src="docs/screenshots/en/viewer.jpg" alt="Screenshot viewer"><br><sub><b>Full-screen screenshot viewer</b></sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/en/provider.jpg" alt="Choosing a sign-in provider"><br><sub><b>Sign in with NVIDIA or a regional operator</b></sub></td>
+    <td><img src="docs/screenshots/en/signin.jpg" alt="Signing in with a code"><br><sub><b>Sign in from your phone</b> with a code or QR code</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/en/settings.jpg" alt="Settings"><br><sub><b>Settings</b>: language, resolution, frame rate, bitrate, codec, HDR…</sub></td>
+    <td><img src="docs/screenshots/en/controllers.jpg" alt="Pairing a controller"><br><sub><b>Pair Bluetooth controllers</b> from the app</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/en/queue.jpg" alt="Waiting in the queue"><br><sub><b>Queue position</b> while a cloud PC is found</sub></td>
+    <td><img src="docs/screenshots/en/conflict.jpg" alt="A session is already running"><br><sub><b>Resume or replace</b> a session that is still running</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/en/stats.jpg" alt="Stream statistics"><br><sub><b>Stats overlay</b>: fps, bitrate, ping, packet loss, decode and display lag</sub></td>
+    <td><img src="docs/screenshots/en/menu.jpg" alt="In-game menu"><br><sub><b>In-game menu</b>: mouse mode, keyboard, stats, end session</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/en/update.jpg" alt="A new version is available"><br><sub><b>Update notice</b>: release notes and a QR code to the download, right on the TV</sub></td>
+  </tr>
+</table>
+
+<sub>The library picture was taken on an LG 65UM7400PDA; the rest come from the desktop simulator
+with sample data. Game names and artwork belong to their owners, see the
+[disclaimer](#disclaimer-and-trademarks).</sub>
 
 ## Features
 
-**Account**
-- Sign-in with a code or QR code on your phone (device sign-in); the session is kept between runs.
-- Sign-out, from the user's name in the library header.
+### Accounts and sign-in
+- Sign in on your phone with a code or a QR code; the session is kept between runs.
+- Sign in with **NVIDIA** or a **regional GeForce NOW operator** (Digevo, ABYA, bro.game, Cloud.GG,
+  GAME+ and others), each with its own server regions.
+- **"Who's playing?"** picker: several accounts saved at once, each shown with a coloured picture, its
+  e-mail address and its provider, plus a **+** to add another. Choosing one loads its library, and the
+  app starts with the last one used next time.
 
-**Library**
-- The games in your GeForce NOW library, with box art.
-- Search, genre filter, and sort by recently played or A–Z. The sort order is remembered.
-- HDR tags on tiles for games that stream in HDR.
-- Game detail screen:
-  - description, age rating, release date, last played, publisher and developer;
-  - RTX, Reflex and HDR badges;
-  - which store version to launch (Steam, Epic and so on), when you own more than one;
-  - screenshots, with a full-screen viewer.
-- Green on the remote starts the selected game from the grid.
+### Library
+- Your GeForce NOW library with box art, **HDR** tags, search, genre filter and sort (recently played
+  or A–Z, remembered).
+- A **detail screen** per game: description, age rating, release date, last played, publisher and
+  developer, **RTX / Reflex / HDR** badges, the store version to launch (Steam, Epic, GOG…) and a
+  full-screen screenshot viewer.
+- **Green** on the remote starts the selected game straight from the grid.
 
-**Streaming**
-- Queue position and session start, with resume or replace when a session is already running.
-- Hardware decode through Starfish (H.264, H.265, AV1, HDR10). NDL is optional: it plays
-  H.264 only, and the app falls back to Starfish if it won't open.
-- Settings:
-  - resolution 720p to 4K;
-  - 30, 60 or 120 fps;
-  - bitrate 10 to 75 Mbps;
-  - codec, HDR and video player.
+### Streaming
+- Hardware decoding through **Starfish**: H.264, H.265, AV1 (on TVs that list it) and **HDR10**.
+  The optional NDL player plays H.264 and falls back to Starfish.
+- Low-latency tuning: `WEBRTC` contents, arrival-time timestamps on an even frame grid, a small
+  source buffer, and Wi-Fi Direct scanning paused during a stream.
+- Settings for resolution (720p to 4K), 30/60/120 fps, bitrate (10 to 75 Mbps), codec, HDR, video
+  player, server region (per provider) and Steam in Big Picture or desktop mode.
+- HDR is requested only for games that have it, and the stream keeps the resolution you chose.
+- Queue position, and **resume or replace** when a session is already running.
+- A stats overlay (Red key): resolution, server, fps, bitrate, ping, jitter, packet loss, decode time
+  and display lag.
+- Robust playback: the decoder is reopened after another app took the screen, when a game changes
+  resolution, and when frames stop arriving.
 
-  They are applied when the next game starts.
-- A stats overlay: profile, server, fps, bitrate, ping, jitter, packet loss, decode time and
-  display lag.
-- The stream menu: stats, the keyboard, and ending the session.
-- Recovery when another app takes the screen: the decoder is reopened when you return.
+### Input
+- **Bluetooth controllers** paired from the app's Controllers screen (some LG TVs, such as the C9,
+  won't pair a game controller from their own menu). Tested with a DualSense.
+- **Mouse mode**: hold Start, or pick "Use as a mouse" in the in-game menu. The stick or the remote's
+  arrows move the pointer, A clicks, B right-clicks, the right stick scrolls.
+- The **Magic Remote** as a mouse, scaled to the stream's resolution; the pointer hides when idle.
+- **Colour keys**: Red for stats, Green for the on-screen keyboard (or Play in the library), Blue for
+  right-click.
+- The TV stays awake while a controller is in use.
 
-**Updates**
-- The version, commit and its date at the bottom of Settings.
-- A check for newer releases on GitHub at start and twice a day. When there is one, an arrow
-  leads the library header; it opens the release notes and a QR code to the release page.
-  The app doesn't install anything itself.
+### Language
+- English and **Spanish (Latin America)**, following the TV's language until one is chosen.
+- Genres and game descriptions in the chosen language; games are requested in Spanish (Latin America,
+  Mexico, then Spain) when the service offers it.
 
-**Input**
-- Bluetooth controller pairing (Controllers screen). The C9's own settings can't pair a game
-  controller, so this is the way to connect one there. Paired pads are read directly from
-  `/dev/input`.
-- Magic Remote as a mouse, scaled to the stream's resolution. The pointer hides when idle.
-- Colour keys:
-  - Red: stats overlay;
-  - Green: LG's on-screen keyboard while streaming, or play in the library;
-  - Blue: right-click.
-- The TV stays awake while a controller is in use, also outside games.
+### Updates
+- The version, commit and date at the bottom of Settings.
+- A check for new [releases](https://github.com/Maurxp/GFNwebOS/releases) at start and twice a day.
+  When one is out, an arrow appears in the library header and opens its notes with a QR code to the
+  download. The app never installs anything by itself.
 
-## Tested on a TV
+## Supported TVs
 
-All testing so far is on one TV:
+GFNwebOS is built for **LG TVs with webOS 4.x** (2018–2019 models), installed in Developer Mode or on
+a rooted TV. Newer webOS versions change how the media pipeline hands out decoders and haven't been
+tried yet.
 
-| | |
-| --- | --- |
-| Model | LG OLED55C9PLA (2019, European DVB board `O18_DVB_EU`) |
-| webOS | 4.5 (SDK version 4.10.0) |
-| Firmware | 05.50.00 |
-| Install | Developer Mode |
-| Account | Performance membership |
+| TV | Board | webOS | Status |
+| --- | --- | --- | --- |
+| LG 65UM7400PDA (2019) | k5lp (Realtek) | 4.10.2 | ✅ Main test TV: sign-in, library, streaming in SDR and HDR, controllers, Wi-Fi |
+| LG OLED55C9PLA (2019) | O18 | 4.5 | ✅ Tested by the upstream project, see [technical notes](docs/TECHNICAL-NOTES.md#tested-hardware) |
+| Other models | | | ❔ Untested; reports are welcome |
 
-These work on it:
-- Sign-in, the library list and starting a game, including the queue.
-- Streaming with sound, over Ethernet:
-  - H.264 and H.265, up to 1440p at 75 Mbps;
-  - display lag about 55–70 ms with Starfish in SDR.
-- HDR10 with H.265, at about 78 ms display lag.
-- The NDL video player with H.264. It feels about as responsive as Starfish.
-  - Its stats show about 11 ms display lag. That number isn't comparable with Starfish's: NDL
-    reports a different point in the pipeline, so it isn't evidence that NDL is faster.
-- Bluetooth pairing and play with a DualSense controller, paired from the app's Controllers
-  screen (the TV's own Bluetooth menu doesn't offer game controllers).
-- The Magic Remote as a mouse at stream resolutions above 1080p.
-- The colour keys, the Back key and the stats overlay.
-- LG's on-screen keyboard: it opens, typing reaches the game, and closing it is detected.
-- Leaving with Home and coming back: the picture returns.
+> [!NOTE]
+> 2019 TVs with a **Realtek board (k5lp, k3lp)**, such as the UM7400 series, need a **rooted TV** with
+> the [Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel): their app sandbox lacks
+> a device the decoder needs, and the app repairs it at start through the Homebrew Channel's service.
+> Details in [technical notes](docs/TECHNICAL-NOTES.md#2019-tvs-with-a-realtek-board-k5lp-k3lp).
 
-Known problem: over Wi-Fi the stream stutters about every half-second. The network pauses
-(gaps of about 235 ms between packets, measured at the socket). Over Ethernet it is smooth.
-- The TV also limits an app's UDP receive buffer to 512 KiB, so the default bitrate is 20 Mbps.
+## Installing
 
-## Not tested yet
-
-**Built after the last TV session, tested only in the desktop simulator**
-- Library search, genre filter, sort and HDR tags.
-- The game detail screen, screenshot viewer and store-version choice.
-- Artwork loading only what is on screen during fast scrolling.
-- Clicking the arrows and values on the Settings screen (a click bug was fixed).
-- Hiding the idle Magic Remote pointer.
-- Keeping the TV awake while a controller is used in the menus.
-- Sign-out, and the new header icons.
-- The release check, the update arrow and the release notes window.
-- AV1. The C9 can't decode it, so it needs a 2020 or newer LG TV. The app doesn't check which
-  codecs the TV supports: if a stream won't start, choose another codec.
-
-**Never tried**
-- Reopening LG's on-screen keyboard after the TV has closed it.
-- 4K and 120 fps streams.
-- Controllers other than the DualSense.
-- Other TV models and webOS versions. Newer webOS releases change how Starfish allocates
-  decoders, and webOS 4.5 is the only version tried.
-- Free-tier accounts (ads in the queue).
-- Long sessions, and networks other than the home one.
-
-## Missing compared to other OpenNOW clients
-
-The OpenNOW core can do these, but this app doesn't offer them yet:
-
-- **Browsing:** the store catalog, favourites and collections. Only your own library is shown.
-- **Linked stores:** connecting and syncing Steam, Epic or Ubisoft accounts.
-- **Accounts:**
-  - more than one saved account, and switching between them;
-  - sign-in providers other than NVIDIA's (partner regions);
-  - the parental PIN.
-- **Servers:** picking a server region, or pinging regions.
-- **Capture:** screenshots and recording the stream.
-- **Microphone and voice chat.**
-- **Your account:** subscription details and play-time information.
-- **Support:** exporting diagnostics, sending feedback, Discord presence.
-- **Updates:** the app says when a new release is out but doesn't install it; new versions are
-  installed by hand.
-- **Languages:** English only. OpenNOW is translated through Crowdin.
-
-## Getting the app
-
-Download the `.ipk` from the [latest release](https://github.com/duffpl/gfn-webos/releases/latest)
-and install it in Developer Mode, as [below](#installing-on-a-tv), or [build](#building) it
-yourself.
-
-The app isn't in the [webOS Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel)
-repository at the moment. It may be proposed there once it has been tested on more TVs.
-
-## Building
-
-macOS and Linux both work as build hosts. You need:
-
-- **Rust** through rustup, with a nightly toolchain and its standard-library source. The TV build
-  compiles std itself (`-Zbuild-std`):
-
-  ```sh
-  rustup toolchain install nightly --component rust-src
-  ```
-
-- **The webosbrew NDK**: the `arm-webos-linux-gnueabi_sdk-buildroot` toolchain from
-  [openlgtv/buildroot-nc4 releases](https://github.com/openlgtv/buildroot-nc4/releases).
-  - Use one with GCC 12. On Linux x86_64 that is
-    [`webos-b17b4cc`](https://github.com/openlgtv/buildroot-nc4/releases/tag/webos-b17b4cc), the one
-    CI uses. Releases from `webos-36b9236` on ship GCC 14 or newer, and the TLS library then fails to
-    build.
-  - Unpack it to `~/webos-ndk/arm-webos-linux-gnueabi_sdk-buildroot`, or set `WEBOS_SDK` to
-    where you put it.
-  - Run its `relocate-sdk.sh` once after unpacking.
-- **Other tools:** CMake, Clang (for the TLS library's build) and Python 3.
-
-Then clone with the OpenNOW submodule and build:
-
-```sh
-git clone --recursive https://github.com/duffpl/gfn-webos.git
-cd gfn-webos
-scripts/build-ipk.sh
-```
-
-This builds three programs for the TV's 32-bit ARM userland: `gfn-app`, `opennow-core` from the
-submodule, and the `gfn-probe` developer tool. It packages them as
-`build/io.github.gfnwebos_<version>_arm.ipk`.
-
-The build stops if any binary contains ARMv6 barrier instructions, which crash on the TV. The
-compiler wrappers in `scripts/` keep them out, so this only trips when something bypasses them.
-
-### Desktop simulator
-
-The simulator runs the same UI on macOS or Linux. It signs in with your real account and can
-stream:
-- on macOS it decodes with VideoToolbox (H.264 and H.265);
-- elsewhere it uses OpenH264 (H.264 only).
-
-It needs SDL2, found through `sdl2-config` (`brew install sdl2` on macOS).
-
-```sh
-cargo run -p gfn-app --features sim
-cargo test -p gfn-app --features sim
-```
-
-`--preview <screen>` shows a screen with sample data, without signing in. For example:
-`library`, `detail`, `viewer`, `settings`, `controllers`, `signin`, `queue` and `stats`.
-
-`--window WxH` sets the simulator's window size (1280x720 by default). The window draws at the
-display's full pixel density, so on a Retina screen it draws 2560x1440 pixels. With `--screenshot FILE.png`
-it sets the screenshot's size, which can be bigger than your screen. `1920x1080` shows exactly
-what the TV draws, and `3840x2160` draws it at twice the size:
-
-```sh
-gfn-app --preview library --window 1920x1080 --screenshot library.png
-```
-
-### Building in Docker (Linux)
-
-`docker/Dockerfile` has everything above preinstalled: the NDK, the pinned nightly Rust and the
-simulator's libraries. It is the environment CI uses. It is x86_64 only, because the GCC 12 NDK
-has no aarch64 build.
-
-```sh
-docker build --platform linux/amd64 -t gfn-webos-build docker
-docker run --rm -v "$PWD:/src" -w /src gfn-webos-build scripts/build-ipk.sh
-docker run --rm -v "$PWD:/src" -w /src gfn-webos-build cargo test --workspace --features gfn-app/sim
-```
-
-On an Apple Silicon Mac this runs under x86_64 emulation and is slow, so the Mac tools above are
-the better choice there.
-
-### Continuous integration
-
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs in that image.
-
-- **Every push to `main` and every pull request:** it runs the app's tests and the core's tests.
-- **A `vX.Y.Z` tag:** it also writes that version into `pkg/appinfo.json`, builds the `.ipk`, and
-  attaches it to a **draft** GitHub release. The release stays private until it is published by
-  hand.
-- **The image:** it is published to the GitHub Container Registry, tagged by a hash of the
-  Dockerfile. It is rebuilt only when the Dockerfile changes, for example to bump the NDK or the
-  nightly.
-
-## Installing on a TV
-
-The app installs like any other Developer Mode app.
-
-1. **Turn on Developer Mode.** webosbrew's [Developer Mode guide](https://www.webosbrew.org/devmode/)
-   covers this in detail. In short:
-   - Install LG's *Developer Mode* app from the LG Content Store.
-   - Sign in with an LG developer account (free at [webostv.developer.lge.com](https://webostv.developer.lge.com)).
-   - Turn on *Dev Mode Status* and restart the TV.
-   - The Developer Mode session expires unless you extend it in the app, and apps installed this
-     way are removed when it runs out.
-2. **Get the TV's ssh key.**
-   - In the Developer Mode app, turn on *Key Server*.
-   - Download the key and save it as `~/.ssh/lgtv_webos`:
+1. **Download** `io.github.gfnwebos_<version>_arm.ipk` from the
+   [latest release](https://github.com/Maurxp/GFNwebOS/releases/latest). The release also lists
+   its SHA-256 in `SHA256SUMS`.
+2. **Put the TV in Developer Mode**, or use a rooted TV. webosbrew's
+   [Developer Mode guide](https://www.webosbrew.org/devmode/) explains it step by step.
+3. **Install the `.ipk`**, with either:
+   - LG's webOS CLI: `ares-install io.github.gfnwebos_<version>_arm.ipk`;
+   - or this repository's script, over the TV's developer ssh:
 
      ```sh
-     curl -o ~/.ssh/lgtv_webos http://<tv-ip>:9991/webos_rsa
-     chmod 600 ~/.ssh/lgtv_webos
+     GFN_TV=<tv-ip> scripts/tv-install.sh --launch
      ```
 
-   - The key is protected by the passphrase shown in the Developer Mode app. Add it to your ssh
-     agent (`ssh-add ~/.ssh/lgtv_webos`), or you'll be asked for the passphrase on each connection.
-3. **Install, and optionally launch:**
+     It installs the `.ipk` in `build/` whose version matches `pkg/appinfo.json`.
+     [docs/BUILDING.md](docs/BUILDING.md#installing-on-a-tv) shows how to get the TV's ssh key.
 
-   ```sh
-   GFN_TV=<tv-ip> scripts/tv-install.sh --launch
-   ```
+The app appears in the launcher as **GFN webOS**.
 
-   For a downloaded release, put its `.ipk` in `build/` first; the script installs the one whose
-   version matches `pkg/appinfo.json`.
+> [!TIP]
+> In Developer Mode the session expires unless you extend it in LG's Developer Mode app, and apps
+> installed that way are removed when it runs out. A rooted TV doesn't have that limit.
 
-   The script:
-   - copies the `.ipk` over the TV's developer ssh (port 9922, user `prisoner`);
-   - installs it through the TV's app installer and prints the result;
-   - with `--launch`, closes any running copy and starts the new one.
+## Updating
 
-   `GFN_TV_KEY` points it at a key stored somewhere else.
+When a new version is out, the app shows an arrow in the library header. Download the new `.ipk`
+from the release page (the QR code on screen leads there) and install it the same way: your accounts
+and settings are kept.
 
-The app shows up in the launcher as **GFN webOS (dev)**.
+Every version and what changed in it is in the [changelog](CHANGELOG.md).
 
-If you already use LG's webOS CLI, `ares-install build/io.github.gfnwebos_<version>_arm.ipk`
-works too. Only the script above has been used with this app.
+## Building from source
 
-## Licence
+The TV build runs on Linux or macOS with Rust nightly and the webosbrew NDK; a Docker image with
+everything ready is included, and the same UI runs as a **desktop simulator**.
 
-GPL-3.0-or-later (see `LICENSE`).
-- `native/starfish.c`, `native/starfish.h` and `native/compat/getauxval.c` come from PlxNative
-  (GPL-3.0-or-later).
-- OpenNOW is MIT.
+```sh
+git clone --recursive https://github.com/Maurxp/GFNwebOS.git
+cd GFNwebOS
+scripts/build-ipk.sh        # → build/io.github.gfnwebos_<version>_arm.ipk
+```
 
-See `THIRD-PARTY-NOTICES.md`.
+Requirements, Docker, the simulator and tests: **[docs/BUILDING.md](docs/BUILDING.md)**.
+
+## Documentation
+
+| Document | What's in it |
+| --- | --- |
+| [docs/BUILDING.md](docs/BUILDING.md) | Toolchain, building the `.ipk`, Docker, desktop simulator, tests, installing over ssh |
+| [docs/RELEASING.md](docs/RELEASING.md) | Versioning and how a release (and its `.ipk`) is published |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the crates fit together and what comes from OpenNOW |
+| [docs/TECHNICAL-NOTES.md](docs/TECHNICAL-NOTES.md) | What was learnt on real TVs: decoder quirks, freezes, latency, Wi-Fi |
+| [CHANGELOG.md](CHANGELOG.md) | Every release |
+| [docs/README.es.md](docs/README.es.md) | Este README en español |
+
+## Roadmap and known gaps
+
+The OpenNOW core can do these, but GFNwebOS doesn't offer them yet:
+
+- Browsing the store catalog, favourites and collections (only your own library is shown).
+- Connecting and syncing Steam, Epic or Ubisoft accounts.
+- The parental PIN, pinging server regions, subscription and play-time details.
+- Microphone and voice chat; screenshots and recording.
+- Installing updates from inside the app.
+
+Not tried yet: 4K and 120 fps streams, free-tier accounts (ads in the queue) and most TV models.
+Issues and pull requests are welcome.
+
+## Credits
+
+GFNwebOS is developed by **Mauricio Perdomo** ([@Maurxp](https://github.com/Maurxp)). It stands on the
+work of these projects and people, whose licences are honoured in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md):
+
+- **[duffpl/gfn-webos](https://github.com/duffpl/gfn-webos)** by **Błażej Pachut** (GPL-3.0-or-later):
+  the native webOS client this project is based on, its UI, input, Starfish and NDL playback, the
+  desktop simulator and the build and CI setup.
+- **[OpenNOW](https://github.com/OpenCloudGaming/OpenNOW)** by Zortos and contributors (MIT): the
+  GeForce NOW core (sign-in, library, sessions, queue) and the streaming engine, used through
+  [duffpl/OpenNOW](https://github.com/duffpl/OpenNOW)'s webOS branch.
+- **[PlxNative](https://github.com/GLinnik21/plx-native)** by Gleb Linnik and contributors
+  (GPL-3.0-or-later): the C bridge to the TV's Starfish player, the `getauxval` shim, and much of what
+  is known about LG's media firmware and remote keys.
+- **[moonlight-tv](https://github.com/mariotaku/moonlight-tv)** and **[ss4s](https://github.com/mariotaku/ss4s)**
+  by Mariotaku: the low-latency Starfish settings and the NDL video path.
+- **[mik3rogerz/gfn-webos](https://github.com/mik3rogerz/gfn-webos)**: sign-in through GeForce NOW
+  partners.
+- **[BelkaDev](https://github.com/BelkaDev/gfn-webos)**: HDR only for games that have it, and keeping
+  the stream's resolution.
+- **[webosbrew](https://www.webosbrew.org/)**: the Homebrew Channel, the NDK and the documentation that
+  make homebrew on LG TVs possible, and the sandbox repair for Realtek TVs.
+- **[Inter](https://rsms.me/inter/)** by Rasmus Andersson (SIL OFL 1.1) and icons from
+  **[Streamline](https://streamlinehq.com)** (CC BY 4.0) and **[Ionicons](https://ionic.io/ionicons)** (MIT).
+
+## Disclaimer and trademarks
+
+GFNwebOS is an independent, unofficial project made for personal and educational use. It is **not
+affiliated with, endorsed by, sponsored by or connected to** NVIDIA Corporation, LG Electronics,
+Digevo or any other GeForce NOW partner, Valve, Epic Games, or any game developer or publisher.
+
+- **NVIDIA**, **GeForce NOW**, **RTX** and **Reflex** are trademarks of NVIDIA Corporation. **LG** and
+  **webOS** are trademarks of LG Electronics. **Steam**, **Epic Games Store** and the other store names
+  are trademarks of their owners.
+- Game titles, box art, screenshots and logos shown in the app and in this repository's pictures are
+  the property of their respective publishers and developers. They are loaded from the GeForce NOW
+  service and appear here only to show how the app works. **All other trademarks, logos and
+  copyrights belong to their respective owners.**
+- The app talks to the same services as the official clients and needs your own GeForce NOW account
+  and membership. It does not bypass any subscription, queue or regional restriction. Using it may be
+  subject to the terms of service of GeForce NOW and of your provider; you use it at your own risk.
+- Installing apps in Developer Mode or on a rooted TV is your choice and responsibility. The software
+  is provided **"as is", without any warranty**, as stated in the licence.
+
+If you are a rights holder and want something removed from this repository, please
+[open an issue](https://github.com/Maurxp/GFNwebOS/issues).
+
+## License
+
+GFNwebOS is free software under the **GNU General Public License v3.0 or later**; see [LICENSE](LICENSE).
+Parts come from other projects under their own licences (OpenNOW: MIT; PlxNative's C files:
+GPL-3.0-or-later; Inter: OFL 1.1; Streamline icons: CC BY 4.0), listed in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

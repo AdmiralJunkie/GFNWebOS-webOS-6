@@ -21,6 +21,9 @@ The Opus decoder is built from the sources OpenNOW vendors
 (`vendor/OpenNOW/native/opennow-streamer/vendor/audiopus-sys`): audiopus-sys under the licence in its
 `LICENSE.md`, the Opus codec under its BSD licence in `opus/COPYING`.
 
+The app icon (`pkg/icon.png`) is scaled down from OpenNOW's logo
+(`vendor/OpenNOW/logo.png`), under the same MIT licence.
+
 ## moonlight-tv (GPL-3.0) / ss4s (LGPL-3.0)
 
 The NDL video path (`crates/gfn-sink/src/ndl.rs`) follows the call sequence of
@@ -37,3 +40,11 @@ content type and arrival-time PTS also come from ss4s.
 `assets/icons/cog.svg` is "Cog" from Streamline's free Core set, licensed CC BY 4.0
 ([streamlinehq.com](https://streamlinehq.com)). `assets/icons/controller.svg` is "Game Controller"
 from Streamline's Ionic set, which redistributes [Ionicons](https://ionic.io/ionicons) (MIT).
+`assets/icons/person.svg` (the account button) was drawn for GFNwebOS and is under the project's
+GPL-3.0-or-later.
+
+## Artwork in the documentation
+
+Game titles, box art and screenshots in `docs/screenshots/` come from the GeForce NOW catalog and
+belong to their publishers and developers. They are shown only to illustrate the app; see the
+disclaimer in `README.md`.

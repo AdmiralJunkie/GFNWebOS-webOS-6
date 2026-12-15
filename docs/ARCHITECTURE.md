@@ -1,0 +1,72 @@
+# Architecture
+
+[← Back to the README](../README.md)
+
+GFNwebOS is a Rust workspace plus a few C files that talk to LG's firmware. The GeForce NOW protocol
+itself comes from [OpenNOW](https://github.com/OpenCloudGaming/OpenNOW).
+
+```
+            ┌──────────────────────────── gfn-app (the app) ───────────────────────────┐
+            │  UI (ui/)  ·  accounts  ·  settings  ·  language  ·  release check       │
+            └──────┬──────────────────┬──────────────────┬──────────────────┬──────────┘
+                   │ JSON over stdio  │ NVST engine      │ SDL2             │ luna bus
+                   ▼                  ▼                  ▼                  ▼
+          opennow-core (child)   opennow-streamer   gfn-sdl · gfn-input   gfn-luna
+          sign-in, library,      transport, audio,  window, remote,       Bluetooth, Wi-Fi,
+          sessions, queue        input              pads, mouse mode      screensaver, keyboard
+                                      │
+                                      ▼ access units, Opus packets
+                                  gfn-sink ──► gfn-starfish ──► native/starfish.c ──► TV decoder
+                                      └──────► NDL (optional, H.264)
+```
+
+## Crates
+
+| Crate | What it does |
+| --- | --- |
+| `gfn-app` | The app: the UI and its screens (`ui/`), accounts, settings, the interface language (`lang.rs`), the release check, Bluetooth pairing, the sandbox repair for Realtek TVs, and wiring the streaming engine to the TV |
+| `gfn-core-client` | Talks to `opennow-core`, the child process that owns NVIDIA sign-in, sessions and the catalog, over newline-delimited JSON |
+| `gfn-sink` | The streaming engine's media backend: queues video access units and Opus audio, and feeds Starfish, NDL or the simulator's software decoder |
+| `gfn-starfish` | Live video through LG's Starfish media pipeline: the load payload, the even frame timing (`pacing.rs`) and decoder recovery |
+| `gfn-input` | Turns SDL input (remote, Magic Remote, keyboard, controllers) into the engine's input; mouse mode (`mouse.rs`) |
+| `gfn-sdl` | The part of SDL2 the app uses, declared by hand for LG's SDL 2.0 fork |
+| `gfn-luna` | The luna bus to webOS system services, which the app uses for Bluetooth, the screensaver and the on-screen keyboard; keeps the Wi-Fi on its channel during a stream (`wifi.rs`) |
+| `gfn-probe` | A developer tool that plays clips through Starfish without GeForce NOW and measures it |
+
+`native/` holds the C side: `starfish.c`/`starfish.h` and `compat/getauxval.c` from
+[PlxNative](https://github.com/GLinnik21/plx-native), plus `luna.c` (the luna bus) and `elog.c`.
+
+## OpenNOW and the patches
+
+`vendor/OpenNOW` is a git submodule pointing at [duffpl/OpenNOW](https://github.com/duffpl/OpenNOW),
+branch `webos`, a fork of OpenNOW with a webOS build of the core and an embeddable media platform for
+the streaming engine. From it GFNwebOS uses:
+
+- `opennow-core`: account sign-in, the library, sessions, the queue and settings, spoken to over
+  OpenNOW's JSON protocol;
+- the NVST streaming engine (`opennow-streamer`): transport, audio and input.
+
+The submodule is kept as it is upstream. GFNwebOS's own changes to it live in `patches/` and are
+applied by `scripts/apply-patches.sh`, which `scripts/build-ipk.sh` and CI run before building:
+
+| Patch | Why |
+| --- | --- |
+| `opennow-catalog-language.patch` | Ask the catalog for genres and descriptions in the interface's language (`es_419` for Spanish) |
+| `opennow-frame-header.patch` | Find the picture after GFN's frame header by the header's length, not by the first start code |
+| `opennow-keep-resolution.patch` | Tell the server not to lower the resolution on its own (from BelkaDev) |
+| `opennow-reference-frames.patch` | Ask for at most 4 reference frames, which the k5lp decoder needs |
+
+[TECHNICAL-NOTES.md](TECHNICAL-NOTES.md) explains the problems behind them.
+
+## Package
+
+`pkg/appinfo.json` describes the webOS app (id `io.github.gfnwebos`, version, icon). `scripts/mkipk.py`
+packs it with the three programs, `pkg/icon.png` and the licence files into the `.ipk`. Fonts and
+interface icons (`assets/`) are built into `gfn-app`.
+
+## Version and updates
+
+`crates/gfn-app/build.rs` bakes the version from `pkg/appinfo.json`, the commit and its date into the
+app, and the GitHub repository from the workspace's `repository` in `Cargo.toml`. The app asks that
+repository's GitHub releases for newer versions (`release.rs`). Releasing:
+[RELEASING.md](RELEASING.md).
