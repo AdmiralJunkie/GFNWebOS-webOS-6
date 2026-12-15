@@ -59,7 +59,6 @@ jobs:
             target
           key: test-${{ hashFiles('docker/Dockerfile', 'Cargo.lock') }}
           restore-keys: test-${{ hashFiles('docker/Dockerfile') }}-
-      - run: scripts/apply-patches.sh
       - run: cargo test --workspace --features gfn-app/sim
       - run: cargo test --manifest-path vendor/OpenNOW/native/opennow-core/Cargo.toml --target-dir target/opennow-core-host
       - run: cargo test --manifest-path vendor/OpenNOW/native/opennow-streamer/Cargo.toml --target-dir target/opennow-streamer-host

@@ -72,6 +72,15 @@ pub fn session_keyboard_layout(settings: &Value) -> &'static str {
         .unwrap_or("en-US")
 }
 
+/// gfn-webos: the catalog's texts (genres, descriptions) follow the interface's language.
+pub fn catalog_locale(settings: &Value) -> &'static str {
+    if settings["appLanguage"] == "es" {
+        "es_419"
+    } else {
+        "en_US"
+    }
+}
+
 pub fn append_session_preferences(url: &mut url::Url, settings: &Value) {
     let language = settings["gameLanguage"]
         .as_str()

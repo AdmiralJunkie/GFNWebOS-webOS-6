@@ -394,3 +394,19 @@ fn delayed_anonymous_metadata_is_rejected_after_a_context_change() {
     assert!(!path.join("store-cache-v2").exists());
     std::fs::remove_dir_all(path).unwrap();
 }
+
+#[test]
+fn games_without_a_latin_american_description_take_the_one_from_spain() {
+    let mut games = [
+        json!({"id":"a","description":"English a"}),
+        json!({"id":"b","description":"Latino b"}),
+        json!({"id":"c","description":"English c"}),
+        json!({"id":"d","description":null}),
+    ];
+    let filled = super::catalog::fill_descriptions(&mut games, &json!({
+        "english":{"items":[{"id":"a","shortDescription":"English a"},{"id":"b","shortDescription":"English b"},{"id":"c","shortDescription":"English c"}]},
+        "spain":{"items":[{"id":"a","shortDescription":"España a"},{"id":"b","shortDescription":"España b"},{"id":"c","shortDescription":" "},{"id":"d","shortDescription":"España d"}]},
+    }));
+    let texts = games.map(|game| game["description"].as_str().unwrap_or("").to_owned());
+    assert_eq!((filled, texts), (2, ["España a", "Latino b", "English c", "España d"].map(str::to_owned)));
+}

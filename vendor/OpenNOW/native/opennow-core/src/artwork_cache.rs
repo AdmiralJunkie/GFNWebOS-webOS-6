@@ -16,7 +16,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use url::Url;
 
 const CACHE_VERSION: u32 = 1;
-const DEFAULT_MAX_BYTES: u64 = 512 * 1024 * 1024;
+// A TV keeps apps and their data on one partition of about 600 MB, which an update needs room on.
+const DEFAULT_MAX_BYTES: u64 = if cfg!(target_arch = "arm") { 64 } else { 512 } * 1024 * 1024;
 const DEFAULT_MAX_ENTRIES: usize = 4096;
 const DEFAULT_MAX_OBJECT_BYTES: u64 = 8 * 1024 * 1024;
 const DEFAULT_WORKERS: usize = 3;

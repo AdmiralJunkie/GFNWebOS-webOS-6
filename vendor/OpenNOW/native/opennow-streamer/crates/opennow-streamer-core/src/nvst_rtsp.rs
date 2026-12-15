@@ -1314,8 +1314,8 @@ fn omit_server_announce_attributes(announce: &str, describe: &str) -> String {
         "vqos[0].fec.repairMinPercent",
         "vqos[0].fec.repairMaxPercent",
         "vqos[0].bllFec.enable",
-        "vqos[0].drc.enable",
-        "vqos[0].dfc.adjustResAndFps",
+        // gfn-webos: "vqos[0].drc.enable" and "vqos[0].dfc.adjustResAndFps" are sent, so that a
+        // 0 reaches the server.
         "vqos[0].calculateAvgVideoStreamingBitrate",
         "vqos[0].bw.minimumBitrateKbps",
         "vqos[0].drc.bitrateIirFilterFactor",
@@ -1419,7 +1419,8 @@ fn build_announce(context: &SessionContext, params: AnnounceParams<'_>) -> Strin
             "a=x-nv-video[0].framePacing.feedbackMode:{}",
             if params.qos_timings_v5 { 0 } else { 1 }
         ),
-        "a=x-nv-video[0].maxNumReferenceFrames:0".to_owned(),
+        // gfn-webos: 0 gives 15, with which the decoder of some LG TVs stops.
+        "a=x-nv-video[0].maxNumReferenceFrames:4".to_owned(),
         "a=x-nv-video[0].prefilterParams.prefilterMode:0".to_owned(),
         "a=x-nv-video[0].prefilterParams.prefilterModel:4".to_owned(),
         "a=x-nv-video[0].prefilterParams.denoiseLevel:0".to_owned(),
@@ -1439,6 +1440,11 @@ fn build_announce(context: &SessionContext, params: AnnounceParams<'_>) -> Strin
         "a=x-nv-vqos[0].fec.repairMaxPercent:35".to_owned(),
         "a=x-nv-vqos[0].bllFec.enable:0".to_owned(),
         "a=x-nv-vqos[0].drc.enable:0".to_owned(),
+        // gfn-webos: stop server-side resolution control. On an LG CineBeam Q the
+        // server stepped AV1 down 1080p -> 900p -> 720p -> 540p within a minute on a clean
+        // network; key names as set by the official web client.
+        "a=x-nv-vqos[0].resControl.qp.qpg.featureSetting:0".to_owned(),
+        "a=x-nv-vqos[0].resControl.cpmRtc.featureMask:0".to_owned(),
         format!("a=x-nv-vqos[0].dfc.adjustResAndFps:{adjust_res_and_fps}"),
         "a=x-nv-vqos[0].calculateAvgVideoStreamingBitrate:1".to_owned(),
         format!("a=x-nv-vqos[0].bw.maximumBitrateKbps:{bitrate}"),

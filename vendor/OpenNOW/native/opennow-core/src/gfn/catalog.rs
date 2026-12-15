@@ -153,6 +153,35 @@ const STORE_SEARCH_QUERY: &str = r#"query GetStoreSearchApps(
   }
 }"#;
 
+/// gfn-webos: the service answers es_419 in English for the many games described only in the Spanish
+/// of Spain. The English text tells those apart.
+const SPAIN_DESCRIPTIONS_QUERY: &str = r#"query GetDescriptions($vpcId: String!, $ids: [String]!) {
+  english: apps(vpcId: $vpcId, language: "en_US", appIds: $ids) { items { id shortDescription } }
+  spain: apps(vpcId: $vpcId, language: "es_ES", appIds: $ids) { items { id shortDescription } }
+}"#;
+
+pub(super) fn fill_descriptions(games: &mut [Value], texts: &Value) -> usize {
+    let of = |language: &str, id: &Value| {
+        texts[language]["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|item| item["id"] == *id)
+            .map(|item| item["shortDescription"].clone())
+            .filter(|text| text.as_str().is_some_and(|text| !text.trim().is_empty()))
+    };
+    let mut filled = 0;
+    for game in games {
+        let untranslated =
+            game["description"].is_null() || of("english", &game["id"]).as_ref() == Some(&game["description"]);
+        if let Some(text) = of("spain", &game["id"]).filter(|_| untranslated) {
+            game["description"] = text;
+            filled += 1;
+        }
+    }
+    filled
+}
+
 const LIBRARY_QUERY: &str = r#"query GetLibraryApps(
   $vpcId: String!, $locale: String!, $sortString: String!,
   $fetchCount: Int!, $cursor: String!, $filters: AppFilterFields!
@@ -277,7 +306,7 @@ impl GfnService {
             config_from_settings(settings)
                 .map_err(ServiceError::invalid)?
                 .map(|proxy| proxy.cache_scope),
-            "en_US"
+            crate::language::catalog_locale(settings)
         ]);
         let mut sections = json!({});
         for (name, fields) in [
@@ -309,7 +338,7 @@ impl GfnService {
                             &client,
                             token,
                             &format!("query OpenNowDefinitions($locale:String!) {{ {fields} }}"),
-                            json!({"locale":"en_US"}),
+                            json!({"locale":crate::language::catalog_locale(settings)}),
                         )?;
                         let items = match name {
                             "stores" => crate::catalog_types::parse_list::<
@@ -399,7 +428,7 @@ impl GfnService {
             let token = session.tokens.id_token.as_deref().unwrap_or(&session.tokens.access_token);
             let vpc = self.vpc_id(&client, session, generation, settings, token, None)?;
             let context = format!("{:x}", Sha256::digest(json!([session.user.user_id,session.provider,generation,
-                self.endpoints.graphql,vpc,config_from_settings(settings).map_err(ServiceError::invalid)?.map(|proxy| proxy.cache_scope),revision,"en_US"]).to_string().as_bytes()));
+                self.endpoints.graphql,vpc,config_from_settings(settings).map_err(ServiceError::invalid)?.map(|proxy| proxy.cache_scope),revision,crate::language::catalog_locale(settings)]).to_string().as_bytes()));
             if !page.cursor.is_empty() && params["catalogContext"] != context {
                 return Err(ServiceError { code:"catalog_changed", message:"The catalog route changed. Restart the library refresh.".into() });
             }
@@ -407,14 +436,30 @@ impl GfnService {
                 self.check_scope(session,generation)?;
                 self.check_catalog_revision(revision)?;
                 let payload = self.catalog_document(&client, token, LIBRARY_QUERY, json!({
-                    "vpcId":vpc, "locale":"en_US", "sortString":"variants.gfn.library.lastPlayedDate:DESC,computedValues.libraryAddedDate:DESC,sortName:ASC",
+                    "vpcId":vpc, "locale":crate::language::catalog_locale(settings), "sortString":"variants.gfn.library.lastPlayedDate:DESC,computedValues.libraryAddedDate:DESC,sortName:ASC",
                     "fetchCount":count, "cursor":page.cursor,
                     "filters":{"variants":{"gfn":{"library":{"status":{"notEquals":"NOT_OWNED"}}}}}
                 }))?;
                 self.check_scope(session, generation)?;
                 self.check_catalog_revision(revision)?;
                 let apps = &payload["data"]["apps"];
-                let games = complete_games(&apps["items"])?;
+                let mut games = complete_games(&apps["items"])?;
+                if crate::language::catalog_locale(settings) != "en_US" {
+                    // gfn-webos: a refinement, so the library still shows if it fails.
+                    let started = std::time::Instant::now();
+                    let variables = json!({"vpcId":vpc, "ids":games.iter().map(|game| &game["id"]).collect::<Vec<_>>()});
+                    let texts = self.store_cache.requests.send(
+                        client.post(&self.endpoints.graphql).headers(graphql_headers(token)?)
+                            .timeout(std::time::Duration::from_secs(3))
+                            .json(&json!({"query":SPAIN_DESCRIPTIONS_QUERY,"variables":variables})),
+                        "Descriptions query failed",
+                    ).and_then(|response| catalog_payload(response, Some(token)));
+                    match texts {
+                        Ok(texts) => eprintln!("descriptions: {} of {} taken from Spain's, in {:?}",
+                            fill_descriptions(&mut games, &texts["data"]), games.len(), started.elapsed()),
+                        Err(error) => eprintln!("descriptions: {} after {:?}", error.message, started.elapsed()),
+                    }
+                }
                 let mut result = crate::store_catalog_page::page_result(&page.cursor, games, &apps["pageInfo"], now_ms())?;
                 result["source"] = json!("account-library");
                 result["freshness"] = json!("fresh");
