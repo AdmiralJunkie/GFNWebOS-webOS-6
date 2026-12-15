@@ -13,6 +13,8 @@ struct State {
     left_trigger: u8,
     right_trigger: u8,
     raw: [i16; 4],
+    /// Sticks or triggers moved since the last report.
+    moved: bool,
 }
 
 #[derive(Default)]
@@ -53,17 +55,24 @@ impl Gamepads {
         Some(self.report(slot))
     }
 
-    /// `SDL_GameControllerAxis` numbering: 0-3 sticks (LX, LY, RX, RY), 4-5 triggers.
-    pub fn axis(&mut self, instance_id: i32, axis: u8, value: i16) -> Option<CapturedInput> {
-        let slot = self.slot(instance_id)?;
+    /// `SDL_GameControllerAxis` numbering: 0-3 sticks (LX, LY, RX, RY), 4-5 triggers. Sent by
+    /// [`Self::moved`], as both sticks moving together are four events but one state.
+    pub fn axis(&mut self, instance_id: i32, axis: u8, value: i16) {
+        let Some(slot) = self.slot(instance_id) else { return };
         let state = &mut self.slots[slot];
         match axis {
             0..=3 => state.raw[usize::from(axis)] = value,
             4 => state.left_trigger = trigger(value),
             5 => state.right_trigger = trigger(value),
-            _ => return None,
+            _ => return,
         }
-        Some(self.report(slot))
+        state.moved = true;
+    }
+
+    /// Reports for the controllers whose sticks or triggers moved since the last call.
+    pub fn moved(&mut self) -> Vec<CapturedInput> {
+        let moved: Vec<usize> = (0..SLOTS).filter(|&slot| std::mem::take(&mut self.slots[slot].moved)).collect();
+        moved.into_iter().map(|slot| self.report(slot)).collect()
     }
 
     /// Every connected controller back to rest, as the reports that tell the server so.
@@ -161,7 +170,10 @@ mod tests {
         pads.connect(10);
         let Some(CapturedInput::Gamepad { controller_id, bitmap, .. }) = pads.connect(11) else { panic!() };
         assert_eq!((controller_id, bitmap), (1, 0x0303));
-        let Some(CapturedInput::Gamepad { left_stick_y, buttons, .. }) = pads.axis(10, 1, i16::MAX) else { panic!() };
+        pads.axis(10, 0, 0);
+        pads.axis(10, 1, i16::MAX);
+        let [CapturedInput::Gamepad { left_stick_y, buttons, .. }] = pads.moved()[..] else { panic!() };
+        assert!(pads.moved().is_empty());
         assert_eq!((left_stick_y, buttons), (-i16::MAX, 0));
         let Some(CapturedInput::Gamepad { buttons, .. }) = pads.button(10, 0, true) else { panic!() };
         assert_eq!(buttons, 0x1000);

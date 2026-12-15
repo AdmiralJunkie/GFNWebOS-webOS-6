@@ -9,6 +9,7 @@
 pub mod evdev;
 mod gamepad;
 mod keymap;
+mod mouse;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -19,9 +20,17 @@ use opennow_streamer_platform_webos::{CapturedInput, CapturedInputQueue, RemoteC
 use opennow_streamer_protocol::text_input::TextInputError;
 
 use gamepad::Gamepads;
+use mouse::{Arrow, StickMouse};
 
 const KEEPALIVE: Duration = Duration::from_millis(100);
 const VK_LSHIFT: u16 = 0xa0;
+/// Holding Start this long switches the mouse mode, as in Moonlight.
+const MOUSE_HOLD: Duration = Duration::from_millis(900);
+const BUTTON_START: u8 = 6;
+const SCANCODE_RETURN: i32 = 40;
+const SCANCODE_ESCAPE: i32 = 41;
+const SCANCODE_TAB: i32 = 43;
+const SCANCODE_KP_ENTER: i32 = 88;
 const NVST_SHIFT: u16 = 0x01;
 
 /// On-screen keyboard output waiting to go out in order. The core carries one Unicode text at a
@@ -62,6 +71,9 @@ pub struct InputCapture {
     gamepads: Gamepads,
     last_keepalive: Instant,
     typing: VecDeque<Typed>,
+    /// Set while the controller and the remote's arrows move a mouse instead of reaching the game.
+    mouse: Option<StickMouse>,
+    start_held: Option<Instant>,
 }
 
 impl InputCapture {
@@ -80,7 +92,105 @@ impl InputCapture {
             gamepads: Gamepads::default(),
             last_keepalive: Instant::now(),
             typing: VecDeque::new(),
+            mouse: None,
+            start_held: None,
         }
+    }
+
+    pub fn mouse_mode(&self) -> bool {
+        self.mouse.is_some()
+    }
+
+    pub fn set_mouse_mode(&mut self, on: bool) {
+        if on == self.mouse_mode() {
+            return;
+        }
+        // Whatever is held belongs to the mode being left.
+        self.release_all();
+        for input in self.gamepads.neutral() {
+            self.queue.push(input);
+        }
+        self.mouse = on.then(|| StickMouse::new(self.stream_size));
+        self.send_mouse_position();
+    }
+
+    /// Whether [`InputCapture::tick`] should run at the display's rate.
+    pub fn mouse_moving(&self) -> bool {
+        self.mouse.as_ref().is_some_and(StickMouse::moving)
+    }
+
+    /// Where to draw the mouse mode's pointer on a screen this size; `None` while the game hides
+    /// the cursor, as in a first-person view.
+    pub fn mouse_position(&self, width: u32, height: u32) -> Option<(f32, f32)> {
+        let mouse = self.mouse.as_ref().filter(|_| self.pointer() != Pointer::Relative)?;
+        let (left, top, w, h) = gfn_sdl::letterbox_rect(self.stream_size.0, self.stream_size.1, width, height);
+        let on_screen = |at: f32, from: i32, extent: u32, stream: u32| from as f32 + at * extent as f32 / stream as f32;
+        Some((on_screen(mouse.x, left, w, self.stream_size.0), on_screen(mouse.y, top, h, self.stream_size.1)))
+    }
+
+    fn send_mouse_position(&self) {
+        let Some(mouse) = &self.mouse else { return };
+        let limit = |value: u32| value.min(u32::from(u16::MAX)) as u16;
+        self.queue.push(CapturedInput::MouseAbsolute {
+            x: mouse.x as u16,
+            y: mouse.y as u16,
+            width: limit(self.stream_size.0),
+            height: limit(self.stream_size.1),
+        });
+    }
+
+    fn move_mouse(&mut self) {
+        let hidden = self.pointer() == Pointer::Relative;
+        let Some(mouse) = self.mouse.as_mut().filter(|mouse| mouse.moving()) else { return };
+        let step = mouse.step(self.stream_size);
+        if step.wheel != 0 {
+            self.queue.push(CapturedInput::MouseWheel { delta_x: 0, delta_y: clamp_i16(step.wheel * WHEEL_STEP) });
+        }
+        if step.dx == 0.0 && step.dy == 0.0 {
+            return;
+        }
+        if hidden {
+            self.queue.push(CapturedInput::MouseMove {
+                delta_x: clamp_i16(step.dx.round() as i32),
+                delta_y: clamp_i16(step.dy.round() as i32),
+            });
+        } else {
+            self.send_mouse_position();
+        }
+    }
+
+    /// What the mouse mode takes for itself; the rest goes on as usual.
+    fn mouse_event(&mut self, event: &InputEvent) -> bool {
+        let Some(mouse) = &mut self.mouse else { return false };
+        match *event {
+            InputEvent::ControllerAxis { axis, value, .. } => mouse.axis(axis, value),
+            InputEvent::ControllerButton { button, pressed, .. } => match button {
+                0 => self.button(1, pressed),
+                1 => self.button(3, pressed),
+                3 => self.key(SCANCODE_RETURN, 0, pressed, false),
+                9 => self.key(SCANCODE_ESCAPE, 0, pressed, false),
+                10 => self.key(SCANCODE_TAB, 0, pressed, false),
+                // The D-pad stays a keyboard, for lists.
+                11 => self.key(82, 0, pressed, false),
+                12 => self.key(81, 0, pressed, false),
+                13 => self.key(80, 0, pressed, false),
+                14 => self.key(79, 0, pressed, false),
+                // Guide still opens the menu.
+                5 => return false,
+                _ => {}
+            },
+            InputEvent::Key { repeat: true, .. } => return true,
+            InputEvent::Key { scancode, pressed, .. } => match scancode {
+                79 => mouse.arrow(Arrow::Right, pressed),
+                80 => mouse.arrow(Arrow::Left, pressed),
+                81 => mouse.arrow(Arrow::Down, pressed),
+                82 => mouse.arrow(Arrow::Up, pressed),
+                SCANCODE_RETURN | SCANCODE_KP_ENTER => self.button(1, pressed),
+                _ => return false,
+            },
+            _ => return false,
+        }
+        true
     }
 
     pub fn set_stream_size(&mut self, width: u32, height: u32) {
@@ -173,6 +283,14 @@ impl InputCapture {
     /// Call once per main-loop iteration: re-sends controller state the server times out without.
     pub fn tick(&mut self) {
         self.flush_typing();
+        if self.start_held.is_some_and(|since| since.elapsed() >= MOUSE_HOLD) {
+            self.start_held = None;
+            self.set_mouse_mode(!self.mouse_mode());
+        }
+        self.move_mouse();
+        for input in self.gamepads.moved() {
+            self.queue.push(input);
+        }
         if self.last_keepalive.elapsed() >= KEEPALIVE {
             self.last_keepalive = Instant::now();
             for input in self.gamepads.keepalive() {
@@ -199,6 +317,10 @@ impl InputCapture {
         self.release_all();
         self.typing.clear();
         self.queue.discard_text();
+        self.start_held = None;
+        if let Some(mouse) = &mut self.mouse {
+            mouse.rest();
+        }
         for input in self.gamepads.neutral() {
             self.queue.push(input);
         }
@@ -209,6 +331,12 @@ impl InputCapture {
 
     /// `window_size` is in window coordinates (what mouse events use).
     pub fn handle(&mut self, event: InputEvent, window_size: (u32, u32)) {
+        if let InputEvent::ControllerButton { button: BUTTON_START, pressed, .. } = event {
+            self.start_held = pressed.then(Instant::now);
+        }
+        if self.mouse_event(&event) {
+            return;
+        }
         match event {
             InputEvent::FocusGained => self.focused = true,
             InputEvent::FocusLost => {
@@ -236,9 +364,7 @@ impl InputCapture {
                 }
             }
             InputEvent::ControllerAxis { instance_id, axis, value } => {
-                if let Some(input) = self.gamepads.axis(instance_id, axis, value) {
-                    self.queue.push(input);
-                }
+                self.gamepads.axis(instance_id, axis, value);
             }
             _ => {}
         }
@@ -405,6 +531,62 @@ mod tests {
         assert!(!events.iter().any(|e| matches!(e, CapturedInput::Key { virtual_key: 0xa4, .. })));
         let key_ups = events.iter().filter(|e| matches!(e, CapturedInput::Key { pressed: false, .. })).count();
         assert_eq!(key_ups, 2, "{events:?}");
+    }
+
+    #[test]
+    fn mouse_mode_clicks_where_the_stick_points_and_hides_the_pad_from_the_game() {
+        let (mut input, queue, cursor) = capture(true);
+        cursor.apply(&[0, 1, 0]); // a visible arrow
+        input.controller_connected(7);
+        drain(&queue);
+        input.set_mouse_mode(true);
+        assert_eq!(drain(&queue).last(), Some(&CapturedInput::MouseAbsolute { x: 960, y: 540, width: 1920, height: 1080 }));
+        assert_eq!(input.mouse_position(1920, 1080), Some((960.0, 540.0)));
+        input.handle(InputEvent::ControllerButton { instance_id: 7, button: 0, pressed: true }, WINDOW);
+        input.handle(InputEvent::ControllerButton { instance_id: 7, button: 0, pressed: false }, WINDOW);
+        let click = |pressed| CapturedInput::MouseButton { button: 1, pressed };
+        assert_eq!(drain(&queue), vec![click(true), click(false)]);
+        input.handle(key(40, 0, true), WINDOW); // OK on the remote
+        assert_eq!(drain(&queue), vec![click(true)]);
+        input.set_mouse_mode(false);
+        assert!(drain(&queue).contains(&click(false)), "a held click is let go");
+        input.handle(InputEvent::ControllerButton { instance_id: 7, button: 0, pressed: true }, WINDOW);
+        assert!(matches!(drain(&queue)[..], [CapturedInput::Gamepad { buttons: 0x1000, .. }]));
+    }
+
+    #[test]
+    fn the_arrows_move_the_mouse_until_let_go() {
+        let (mut input, queue, cursor) = capture(true);
+        cursor.apply(&[0, 1, 0]);
+        input.set_mouse_mode(true);
+        drain(&queue);
+        input.handle(key(79, 0, true), WINDOW);
+        std::thread::sleep(Duration::from_millis(20));
+        input.tick();
+        assert!(matches!(drain(&queue)[..], [CapturedInput::MouseAbsolute { x: 961.., y: 540, .. }]));
+        input.handle(key(79, 0, false), WINDOW);
+        assert!(!input.mouse_moving());
+        input.tick();
+        assert!(drain(&queue).is_empty());
+    }
+
+    #[test]
+    fn holding_start_switches_the_mouse_mode() {
+        let (mut input, _, _) = capture(true);
+        input.controller_connected(7);
+        let start = |pressed| InputEvent::ControllerButton { instance_id: 7, button: BUTTON_START, pressed };
+        input.handle(start(true), WINDOW);
+        input.tick();
+        assert!(!input.mouse_mode());
+        input.start_held = Instant::now().checked_sub(MOUSE_HOLD);
+        input.tick();
+        input.tick();
+        assert!(input.mouse_mode());
+        input.handle(start(false), WINDOW);
+        input.handle(start(true), WINDOW);
+        input.handle(start(false), WINDOW);
+        input.tick();
+        assert!(input.mouse_mode(), "a short press does not switch it");
     }
 
     #[test]
