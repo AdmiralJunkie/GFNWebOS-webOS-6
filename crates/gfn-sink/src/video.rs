@@ -198,7 +198,15 @@ impl VideoPipeline {
 const REOPEN_RETRY: Duration = Duration::from_millis(500);
 /// A decoder error ends the session (the core reports it as a stream error), so it is reported
 /// only once reopening has kept failing this long.
-const REOPEN_GIVE_UP: Duration = Duration::from_secs(10);
+const REOPEN_GIVE_UP: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 10_000 });
+/// A decoder that opens but does not last counts as reopening failing too. At least this many in a
+/// row, as opening one can take seconds.
+const REOPEN_FAILURES: u32 = 3;
+/// Reopening worked if the new decoder lasts this long.
+const DECODER_LASTS: Duration = Duration::from_secs(30);
+/// A decoder that has refused every frame for this long has stopped for good, without an error of
+/// its own (seen on a Realtek TV, with a stream that keeps 15 reference frames).
+const STALLED: Duration = Duration::from_millis(if cfg!(test) { 60 } else { 2_000 });
 
 fn run(
     backend: &'static str,
@@ -213,6 +221,11 @@ fn run(
     let mut last_reopen: Option<Instant> = None;
     // Since when the decoder has been needed but missing, and the error that took it away.
     let mut broken: Option<(Instant, String)> = None;
+    // Since when, and how often, decoders have failed without one lasting in between.
+    let mut failing: Option<(Instant, u32)> = None;
+    let mut opened = Instant::now();
+    // Since when the decoder has refused every frame.
+    let mut refusing: Option<Instant> = None;
     loop {
         let (frame, queued_at) = {
             let mut state = shared.lock();
@@ -255,6 +268,8 @@ fn run(
                 Ok(reopened) => {
                     eprintln!("video: {backend} decoder reopened");
                     decoder = Some(reopened);
+                    opened = Instant::now();
+                    refusing = None;
                     broken = None;
                 }
                 Err(message) => {
@@ -275,7 +290,14 @@ fn run(
         }
         let Some(active) = decoder.as_mut() else { continue };
         let decode_started = Instant::now();
-        let decoded = active.decode(&frame);
+        let mut decoded = active.decode(&frame);
+        match &decoded {
+            Ok(Decoded::Skipped) if refusing.get_or_insert_with(Instant::now).elapsed() >= STALLED => {
+                decoded = Err("the decoder stopped taking frames".into());
+            }
+            Ok(Decoded::Skipped) => {}
+            _ => refusing = None,
+        }
         let nanos = |d: std::time::Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
         shared.stats.record(nanos(decode_started - queued_at), nanos(decode_started.elapsed()));
         match decoded {
@@ -284,7 +306,10 @@ fn run(
                 shared.lock().awaiting_keyframe = true;
                 shared.request_keyframe(&frame.mid, "decoder buffer full");
             }
-            Ok(Decoded::Accepted) => {
+            Ok(decoded @ (Decoded::Accepted | Decoded::Stuck)) => {
+                if decoded == Decoded::Stuck {
+                    shared.request_keyframe(&frame.mid, "no picture shown");
+                }
                 let _ = shared.feedback.send(MediaFeedback::VideoFrameAccepted {
                     frame_index: frame.frame_index,
                     timestamp: frame.timestamp,
@@ -297,6 +322,16 @@ fn run(
                 // report would end the session.
                 eprintln!("video: {backend} decoder failed, reopening: {message}");
                 shared.lock().awaiting_keyframe = true;
+                if opened.elapsed() >= DECODER_LASTS {
+                    failing = None;
+                }
+                let (since, failures) = failing.get_or_insert_with(|| (Instant::now(), 0));
+                *failures += 1;
+                if *failures >= REOPEN_FAILURES && since.elapsed() >= REOPEN_GIVE_UP {
+                    let message = format!("{message}; {failures} decoders failed in a row");
+                    let _ = shared.feedback.send(MediaFeedback::DecoderError { codec, message });
+                    failing = None;
+                }
                 broken = Some((Instant::now(), message));
             }
         }
@@ -474,6 +509,65 @@ mod tests {
         let events: Vec<_> = feedback.try_iter().collect();
         assert!(!events.iter().any(|e| matches!(e, MediaFeedback::DecoderError { .. })), "{events:?}");
         assert!(events.iter().any(|e| matches!(e, MediaFeedback::RequestKeyframe { .. })), "{events:?}");
+    }
+
+    /// Opens, but then answers every frame the same way.
+    struct Dead(Result<Decoded, String>);
+
+    impl VideoDecoder for Dead {
+        fn decode(&mut self, _: &EncodedFrame) -> Result<Decoded, String> {
+            self.0.clone()
+        }
+        fn presented_frames(&self) -> u64 {
+            1
+        }
+    }
+
+    #[test]
+    fn a_decoder_that_opens_but_never_plays_ends_the_session() {
+        assert!(reports_an_error(Err("pipeline error".into())));
+    }
+
+    #[test]
+    fn a_decoder_that_refuses_every_frame_ends_the_session() {
+        assert!(reports_an_error(Ok(Decoded::Skipped)));
+    }
+
+    #[test]
+    fn a_stuck_decoder_asks_for_a_keyframe_and_goes_on_taking_frames() {
+        let factory: Arc<DecoderFactory> = Arc::new(|_| Ok(Box::new(Dead(Ok(Decoded::Stuck))) as Box<dyn VideoDecoder>));
+        let (tx, feedback) = channel();
+        let video = VideoPipeline::start("test", &MediaStreamConfig::default(), factory, tx, Arc::default()).unwrap();
+        video.push(frame(1, true));
+        video.push(frame(2, false));
+        std::thread::sleep(Duration::from_millis(100));
+        video.stop();
+        let events: Vec<_> = feedback.try_iter().collect();
+        let count = |wanted: fn(&MediaFeedback) -> bool| events.iter().filter(|e| wanted(e)).count();
+        assert_eq!(count(|e| matches!(e, MediaFeedback::VideoFrameAccepted { .. })), 2, "{events:?}");
+        assert_eq!(count(|e| matches!(e, MediaFeedback::RequestKeyframe { .. })), 2, "{events:?}");
+    }
+
+    #[test]
+    fn a_working_decoder_reports_no_error() {
+        assert!(!reports_an_error(Ok(Decoded::Accepted)));
+    }
+
+    fn reports_an_error(answer: Result<Decoded, String>) -> bool {
+        let factory: Arc<DecoderFactory> = Arc::new(move |_| Ok(Box::new(Dead(answer.clone())) as Box<dyn VideoDecoder>));
+        let (tx, feedback) = channel();
+        let video = VideoPipeline::start("test", &MediaStreamConfig::default(), factory, tx, Arc::default()).unwrap();
+        let mut reported = false;
+        for index in 1..200 {
+            video.push(frame(index, true));
+            std::thread::sleep(Duration::from_millis(20));
+            reported |= feedback.try_iter().any(|e| matches!(e, MediaFeedback::DecoderError { .. }));
+            if reported {
+                break;
+            }
+        }
+        video.stop();
+        reported
     }
 
     #[test]

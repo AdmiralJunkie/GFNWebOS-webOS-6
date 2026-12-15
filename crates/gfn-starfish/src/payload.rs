@@ -21,6 +21,10 @@ pub struct LoadPayload {
     /// `transmission.contentsType`. moonlight-tv measured WEBRTC as markedly lower video latency
     /// than LIVE on webOS 4 (ss4s smp_player.c).
     pub contents_type: &'static str,
+    /// Declares the largest picture to come. A webOS 4 TV then changes between HDR and SDR
+    /// "seamlessly": it freezes the picture for the change and, with WEBRTC contents, never lets
+    /// it go, while it goes on reporting frames as shown.
+    pub adaptive: bool,
     /// Ceiling of the pipeline's appsrc video queue in bytes; everything queued there is delay.
     pub video_buffer_max: u32,
 }
@@ -56,6 +60,7 @@ impl LoadPayload {
             pause_at_decode_time: false,
             corrupted_frame_info: false,
             contents_type: "WEBRTC",
+            adaptive: false,
             video_buffer_max: 1024 * 1024,
         }
     }
@@ -63,6 +68,14 @@ impl LoadPayload {
     pub fn to_json(&self, app_id: &str, window_id: Option<&str>) -> String {
         let corrupted = if self.corrupted_frame_info { r#""streamQualityInfoCorruptedFrame":true,"# } else { "" };
         let window = window_id.map_or(String::new(), |id| format!(r#","windowId":"{}""#, escape(id)));
+        let adaptive = if self.adaptive {
+            format!(
+                r#","adaptiveStreaming":{{"audioOnly":false,"maxWidth":{},"maxHeight":{},"maxFrameRate":{}}}"#,
+                self.width, self.height, self.fps
+            )
+        } else {
+            String::new()
+        };
         format!(
             concat!(
                 r#"{{"args":[{{"mediaTransportType":"BUFFERSTREAM","option":{{"appId":"{app}"{window},"#,
@@ -76,8 +89,7 @@ impl LoadPayload {
                 r#""srcBufferLevelAudio":{{"minimum":1,"maximum":32768}},"#,
                 r#""srcBufferLevelVideo":{{"minimum":1,"maximum":{video_buffer_max}}}}}}},"#,
                 r#""needAudio":false,"queryPosition":false,"lowDelayMode":{low_delay},"#,
-                r#""transmission":{{"contentsType":"{contents_type}"}},"#,
-                r#""adaptiveStreaming":{{"audioOnly":false,"maxWidth":{w},"maxHeight":{h},"maxFrameRate":{fps}}}}}}}]}}"#,
+                r#""transmission":{{"contentsType":"{contents_type}"}}{adaptive}}}}}]}}"#,
             ),
             app = escape(app_id),
             window = window,
@@ -89,9 +101,7 @@ impl LoadPayload {
             low_delay = self.low_delay,
             video_buffer_max = self.video_buffer_max,
             contents_type = self.contents_type,
-            w = self.width,
-            h = self.height,
-            fps = self.fps,
+            adaptive = adaptive,
         )
     }
 }
@@ -112,17 +122,23 @@ mod tests {
         let mut payload = LoadPayload::live(VideoCodec::H264, 1920, 1080, 30);
         payload.provider = "plxnative".into();
         payload.contents_type = "LIVE";
+        payload.adaptive = true;
         payload.video_buffer_max = 8_388_608;
         assert_eq!(payload.to_json("@APPID@", None), PLX_PAYLOAD_V);
     }
 
     #[test]
     fn window_id_follows_app_id_and_output_is_valid_json() {
-        let json = LoadPayload::live(VideoCodec::H265, 3840, 2160, 60).to_json("com.x", Some("_Window_Id_1"));
+        let mut payload = LoadPayload::live(VideoCodec::H265, 3840, 2160, 60);
+        let json = payload.to_json("com.x", Some("_Window_Id_1"));
         assert!(json.contains(r#""appId":"com.x","windowId":"_Window_Id_1","externalStreamingInfo""#));
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
         let option = &parsed["args"][0]["option"];
         assert_eq!(option["externalStreamingInfo"]["contents"]["codec"]["video"], "H265");
-        assert_eq!(option["adaptiveStreaming"]["maxFrameRate"], 60);
+        assert_eq!(option["transmission"]["contentsType"], "WEBRTC");
+        assert!(option.get("adaptiveStreaming").is_none());
+        payload.adaptive = true;
+        let parsed: serde_json::Value = serde_json::from_str(&payload.to_json("com.x", None)).unwrap();
+        assert_eq!(parsed["args"][0]["option"]["adaptiveStreaming"]["maxFrameRate"], 60);
     }
 }

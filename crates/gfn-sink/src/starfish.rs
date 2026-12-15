@@ -1,21 +1,85 @@
 //! The TV's hardware decoder: access units go straight into StarfishMediaAPIs, which presents
 //! them on the video plane beneath the transparent UI.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use gfn_starfish::bitstream::nal_kinds;
+use gfn_starfish::pacing::Pacer;
 use gfn_starfish::{Event, FeedResult, LoadPayload, OpenConfig, Rect, StarfishVideo, VideoCodec};
 use opennow_streamer_platform_webos::{EncodedFrame, MediaStreamConfig, MediaVideoCodec};
 
 use crate::{Decoded, DecoderFactory, VideoDecoder};
 
+/// Frames remembered for the log when the picture stops.
+const REMEMBERED: usize = 90;
+/// Developer aid: while this file exists, the frames around a stopped picture are kept in
+/// [`STOPPED_FILE`], to be played again with gfn-probe.
+const RECORD_FILE: &str = "/tmp/io.github.gfnwebos.record";
+const STOPPED_FILE: &str = "/tmp/io.github.gfnwebos.stopped";
+
+struct Remembered {
+    index: Option<u32>,
+    /// NAL unit types.
+    kinds: Vec<u8>,
+    bytes: usize,
+    data: Option<Arc<[u8]>>,
+}
+
 struct StarfishDecoder {
     video: StarfishVideo,
+    codec: VideoCodec,
+    /// The player can change the size of the picture.
+    adaptive: bool,
+    pacer: Pacer,
+    last_index: Option<u32>,
+    /// Frames taken since one was last shown.
+    unshown: u32,
+    fps: u32,
+    recent: VecDeque<Remembered>,
+    recording: bool,
     opened: Instant,
     presented: u64,
     stats: Stats,
     /// This second's plane-lag samples (start, sum, count), published for the stats overlay.
     lag_window: (Instant, i64, i64),
+}
+
+impl StarfishDecoder {
+    /// The player can stop showing pictures while it goes on taking them: LG's flushes itself
+    /// when it meets a broken NAL unit, and then skips everything up to the next one (the firmware log of a
+    /// Realtek TV has "Skip picture due to no IRAP decoded").
+    fn check_shown(&mut self) -> Result<Decoded, String> {
+        // A shown frame is reported every fifth of a second.
+        let (ask, give_up) = (self.fps * 2 / 5, self.fps * 3 / 2);
+        if self.presented == 0 || self.unshown < ask {
+            return Ok(Decoded::Accepted);
+        }
+        if self.unshown == ask {
+            self.report_stopped();
+        }
+        if self.unshown >= give_up {
+            return Err(format!("no picture shown for {} frames", self.unshown));
+        }
+        Ok(if (self.unshown - ask) % ask == 0 { Decoded::Stuck } else { Decoded::Accepted })
+    }
+
+    fn report_stopped(&self) {
+        let uptime = std::fs::read_to_string("/proc/uptime").unwrap_or_default();
+        eprintln!("starfish: no picture shown for {} frames, uptime {}", self.unshown, uptime.trim());
+        // Ordinary frames are left out.
+        for frame in self.recent.iter().filter(|frame| frame.kinds != [1]) {
+            eprintln!("starfish: frame {:?}: NAL units {:?}, {} bytes", frame.index, frame.kinds, frame.bytes);
+        }
+        if self.recording {
+            let stream: Vec<u8> = self.recent.iter().filter_map(|frame| frame.data.as_deref()).flatten().copied().collect();
+            match std::fs::write(STOPPED_FILE, &stream) {
+                Ok(()) => eprintln!("starfish: {} bytes kept in {STOPPED_FILE}", stream.len()),
+                Err(error) => eprintln!("starfish: {STOPPED_FILE}: {error}"),
+            }
+        }
+    }
 }
 
 fn sample_lag(window: &mut (Instant, i64, i64), lag: i64) {
@@ -101,9 +165,24 @@ impl VideoDecoder for StarfishDecoder {
     fn decode(&mut self, frame: &EncodedFrame) -> Result<Decoded, String> {
         // Arrival time, not the stream's RTP clock: the pipeline paces presentation by PTS, and
         // stream timestamps carry whatever head start the stream had over Load/Play, which it then
-        // holds as a constant delay (measured 9 s). Arrival-stamped frames are always due now
-        // (moonlight-tv's ss4s does the same).
-        let pts = i64::try_from(self.opened.elapsed().as_nanos()).unwrap_or(i64::MAX);
+        // holds as a constant delay (measured 9 s). Evened out, or the TV keeps changing its mind
+        // about the frame rate.
+        let arrival = i64::try_from(self.opened.elapsed().as_nanos()).unwrap_or(i64::MAX);
+        let skipped = match (self.last_index, frame.frame_index) {
+            (Some(last), Some(index)) => index.wrapping_sub(last).wrapping_sub(1),
+            _ => 0,
+        };
+        self.last_index = frame.frame_index;
+        let pts = self.pacer.stamp(arrival, if skipped < 600 { skipped } else { 0 });
+        if self.recent.len() == REMEMBERED {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(Remembered {
+            index: frame.frame_index,
+            kinds: nal_kinds(self.codec, &frame.data),
+            bytes: frame.data.len(),
+            data: self.recording.then(|| Arc::clone(&frame.data)),
+        });
         // A full source buffer means the decoder is behind; waiting only adds latency.
         let started = Instant::now();
         if let Some(last) = self.stats.last_feed {
@@ -116,11 +195,15 @@ impl VideoDecoder for StarfishDecoder {
         if result == FeedResult::BufferFull {
             self.stats.full += 1;
         }
+        if result == FeedResult::Accepted {
+            self.unshown += 1;
+        }
         let mut pipeline_error = None;
         for event in self.video.events().try_iter() {
             match event {
                 Event::FrameReady { pts } => {
                     self.presented += 1;
+                    self.unshown = 0;
                     let now = i64::try_from(self.opened.elapsed().as_nanos()).unwrap_or(i64::MAX);
                     let lag = (now - pts) / 1_000_000;
                     let stats = &mut self.stats;
@@ -132,6 +215,11 @@ impl VideoDecoder for StarfishDecoder {
                 Event::Error { code, message } => {
                     pipeline_error.get_or_insert(format!("pipeline error {code}: {message}"));
                 }
+                Event::Resized { width, height } => {
+                    if !self.adaptive {
+                        pipeline_error.get_or_insert(format!("the picture changed to {width}x{height}"));
+                    }
+                }
                 Event::Other { kind: 47, num, .. } => self.stats.sink_displayed += num,
                 Event::Other { kind: 46, num, .. } => self.stats.sink_dropped += num,
                 Event::Other { .. } => {}
@@ -142,7 +230,7 @@ impl VideoDecoder for StarfishDecoder {
             return Err(error);
         }
         match result {
-            FeedResult::Accepted => Ok(Decoded::Accepted),
+            FeedResult::Accepted => self.check_shown(),
             FeedResult::BufferFull => Ok(Decoded::Skipped),
             FeedResult::Error => Err("Feed rejected the access unit".into()),
         }
@@ -160,12 +248,28 @@ pub fn decoder_factory(app_id: String, display: Rect) -> Arc<DecoderFactory> {
             MediaVideoCodec::H265 => VideoCodec::H265,
             MediaVideoCodec::Av1 => VideoCodec::Av1,
         };
+        let payload = tuned(LoadPayload::live(codec, config.width, config.height, config.fps));
+        let adaptive = payload.adaptive;
         let video = StarfishVideo::open(OpenConfig {
             app_id: app_id.clone(),
-            payload: tuned(LoadPayload::live(codec, config.width, config.height, config.fps)),
+            payload,
             display,
         })?;
-        Ok(Box::new(StarfishDecoder { video, opened: Instant::now(), presented: 0, stats: Stats::new(), lag_window: (Instant::now(), 0, 0) }) as Box<dyn VideoDecoder>)
+        Ok(Box::new(StarfishDecoder {
+            video,
+            codec,
+            adaptive,
+            pacer: Pacer::new(config.fps),
+            last_index: None,
+            unshown: 0,
+            fps: config.fps.max(30),
+            recent: VecDeque::with_capacity(REMEMBERED),
+            recording: std::path::Path::new(RECORD_FILE).exists(),
+            opened: Instant::now(),
+            presented: 0,
+            stats: Stats::new(),
+            lag_window: (Instant::now(), 0, 0),
+        }) as Box<dyn VideoDecoder>)
     })
 }
 
@@ -184,6 +288,7 @@ fn tuned(mut payload: LoadPayload) -> LoadPayload {
             "provider" => payload.provider = value.to_owned(),
             "contents_type" => payload.contents_type = if value == "LIVE" { "LIVE" } else { "WEBRTC" },
             "video_buffer_max" => payload.video_buffer_max = value.parse().unwrap_or(payload.video_buffer_max),
+            "adaptive" => payload.adaptive = flag,
             "low_delay" => payload.low_delay = flag,
             "audio_sync" => payload.audio_sync = flag,
             "pause_at_decode_time" => payload.pause_at_decode_time = flag,

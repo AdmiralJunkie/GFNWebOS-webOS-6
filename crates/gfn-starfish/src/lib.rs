@@ -7,6 +7,8 @@
 //! Every Starfish/ACB control call for one session must come from the thread that opened it, so
 //! [`StarfishVideo`] is `!Send`: create it on the thread that will feed it.
 
+pub mod bitstream;
+pub mod pacing;
 mod payload;
 mod sys;
 
@@ -51,6 +53,9 @@ pub enum FeedResult {
 pub enum Event {
     FrameReady { pts: i64 },
     Error { code: i64, message: String },
+    /// The video's pictures have a new size, which a pipeline opened without
+    /// [`LoadPayload::adaptive`] shows as noise: it has to be opened again.
+    Resized { width: u32, height: u32 },
     /// Everything else; the message is logged where it arrives, so it is not carried.
     Other { kind: c_int, num: i64 },
 }
@@ -80,7 +85,10 @@ struct SessionState {
     load_completed: bool,
     unload_completed: bool,
     media_id: Option<CString>,
+    /// The newest description of the video, until ACB has it.
     source_info: Option<CString>,
+    /// The size of the video's pictures.
+    size: Option<(u32, u32)>,
     frames: u64,
     events: Option<SyncSender<Event>>,
 }
@@ -235,16 +243,24 @@ impl StarfishVideo {
         }
     }
 
-    /// ACB needs the pipeline's own sourceInfo envelope, which only exists once frames decode.
+    /// ACB needs the pipeline's own sourceInfo envelope, which only exists once frames decode, and
+    /// each later one, or it goes on describing an HDR video after a game has changed to SDR.
     fn advance_binding(&mut self) {
-        if !self.acb || self.stage == Stage::Streaming {
+        if !self.acb {
             return;
         }
         let (media_id, source_info, frames) = {
-            let session = lock_session();
-            let Some(state) = session.as_ref().filter(|s| s.epoch == self.epoch) else {
+            let mut session = lock_session();
+            let Some(state) = session.as_mut().filter(|s| s.epoch == self.epoch) else {
                 return;
             };
+            if self.stage == Stage::Streaming {
+                let Some(info) = state.source_info.take() else { return };
+                drop(session);
+                let accepted = unsafe { sys::acb_send_video_data(info.as_ptr()) };
+                eprintln!("starfish: the video's format changed; ACB answered {accepted}");
+                return;
+            }
             (state.media_id.clone(), state.source_info.clone(), state.frames)
         };
         if self.stage == Stage::Playing {
@@ -259,6 +275,12 @@ impl StarfishVideo {
                     let r = self.display;
                     unsafe { sys::acb_start(r.x as c_long, r.y as c_long, r.w as c_long, r.h as c_long) };
                     self.stage = Stage::Streaming;
+                    // One that came in meanwhile is sent with the next frame.
+                    if let Some(state) = lock_session().as_mut().filter(|s| s.epoch == self.epoch) {
+                        if state.source_info.as_ref() == Some(&info) {
+                            state.source_info = None;
+                        }
+                    }
                 }
             }
         }
@@ -327,6 +349,17 @@ fn between<'a>(haystack: &'a str, open: &str, close: char) -> Option<&'a str> {
     Some(&haystack[start..start + len])
 }
 
+/// The size of the pictures in a sourceInfo envelope.
+fn picture_size(info: &str) -> Option<(u32, u32)> {
+    let video = &info[info.find("\"video\":")?..];
+    let number = |name: &str| {
+        let digits = &video[video.find(name)? + name.len()..];
+        let end = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
+        digits[..end].parse().ok().filter(|size| *size > 0)
+    };
+    Some((number("\"width\":")?, number("\"height\":")?))
+}
+
 fn on_pipeline_event(epoch: c_uint, kind: c_int, num: i64, message: &str) {
     if kind != CB_FRAME_READY && kind != 46 && kind != 47 {
         eprintln!("starfish: event epoch={epoch} type={kind} num={num} {message}");
@@ -349,8 +382,15 @@ fn on_pipeline_event(epoch: c_uint, kind: c_int, num: i64, message: &str) {
         state.media_id = id.and_then(|id| CString::new(id).ok());
     }
     // ACB wants the pipeline's sourceInfo envelope verbatim, never a re-encoded copy.
-    if state.source_info.is_none() && message.contains("\"video\":") && message.contains("\"context\":") {
+    if message.contains("\"video\":") && message.contains("\"context\":") {
         state.source_info = CString::new(message).ok();
+        if let Some(size) = picture_size(message) {
+            if state.size.replace(size).is_some_and(|before| before != size) {
+                if let Some(events) = &state.events {
+                    let _ = events.try_send(Event::Resized { width: size.0, height: size.1 });
+                }
+            }
+        }
     }
     let event = match kind {
         CB_FRAME_READY => Event::FrameReady { pts: num },
@@ -402,13 +442,21 @@ mod tests {
     #[test]
     fn captures_media_id_and_source_info_verbatim() {
         let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (tx, _rx) = sync_channel(EVENT_BACKLOG);
+        let (tx, rx) = sync_channel(EVENT_BACKLOG);
         *lock_session() = Some(SessionState { epoch: 9, events: Some(tx), ..Default::default() });
-        let info = r#"{"sourceInfo":{"context":"_abc123","video":{"width":1920}}}"#;
+        let info = r#"{"sourceInfo":{"context":"_abc123","video":{"width":1920,"height":1080,"hdrType":"HDR10"}}}"#;
         on_pipeline_event(9, 5, 0, info);
         let session = lock_session();
         let state = session.as_ref().unwrap();
         assert_eq!(state.media_id.as_deref(), Some(c"_abc123"));
         assert_eq!(state.source_info.as_ref().unwrap().to_str().unwrap(), info);
+        drop(session);
+        let resized = || rx.try_iter().filter(|event| matches!(event, Event::Resized { .. })).collect::<Vec<_>>();
+        let changed = info.replace("HDR10", "none");
+        on_pipeline_event(9, 4, 0, &changed);
+        assert_eq!(lock_session().as_ref().unwrap().source_info.as_ref().unwrap().to_str().unwrap(), changed);
+        assert_eq!(resized(), []);
+        on_pipeline_event(9, 4, 0, &changed.replace("1920", "1280").replace("1080", "720"));
+        assert_eq!(resized(), [Event::Resized { width: 1280, height: 720 }]);
     }
 }

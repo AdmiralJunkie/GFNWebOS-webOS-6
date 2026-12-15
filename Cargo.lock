@@ -853,6 +853,7 @@ name = "gfn-probe"
 version = "0.1.0"
 dependencies = [
  "gfn-core-client",
+ "gfn-luna",
  "gfn-sdl",
  "gfn-starfish",
  "serde_json",

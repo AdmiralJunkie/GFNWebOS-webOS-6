@@ -76,6 +76,9 @@ pub enum Decoded {
     /// The decoder had no room and the access unit was dropped; the reference chain is broken
     /// until the next keyframe, but the decoder itself is healthy.
     Skipped,
+    /// The decoder took the access unit but has stopped showing pictures; a keyframe may start it
+    /// again.
+    Stuck,
 }
 
 /// A decoder driven by the video thread. `decode` must not block for long: the queue in front of

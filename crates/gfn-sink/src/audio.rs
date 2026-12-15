@@ -101,6 +101,8 @@ fn run(shared: &Shared, output: &AudioOut) {
     let (mut underruns, mut backlog_drops) = (0u64, 0u64);
     let mut upmixed = Vec::with_capacity(pcm.len() * 2);
     let mut last_report = std::time::Instant::now();
+    // The longest wait between packets since the last report.
+    let (mut last_packet, mut max_gap) = (std::time::Instant::now(), std::time::Duration::ZERO);
     output.clear();
     loop {
         let packet = {
@@ -116,6 +118,8 @@ fn run(shared: &Shared, output: &AudioOut) {
                 state = shared.wake.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
             }
         };
+        max_gap = max_gap.max(last_packet.elapsed());
+        last_packet = std::time::Instant::now();
         let MediaCodec::Opus { channels } = packet.codec else { continue };
         if decoder.as_ref().is_none_or(|(c, _)| *c != channels) {
             let layout = match channels {
@@ -156,7 +160,8 @@ fn run(shared: &Shared, output: &AudioOut) {
                     let _ = output.queue(&CUSHION);
                 }
                 if last_report.elapsed() >= std::time::Duration::from_secs(10) {
-                    eprintln!("audio: underruns={underruns} backlog-drops={backlog_drops} queued={}ms", output.queued_ms());
+                    eprintln!("audio: underruns={underruns} backlog-drops={backlog_drops} queued={}ms max-gap={}ms", output.queued_ms(), max_gap.as_millis());
+                    max_gap = std::time::Duration::ZERO;
                     last_report = std::time::Instant::now();
                 }
                 let samples = samples_per_channel * usize::from(*channels);
