@@ -7,6 +7,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$root/scripts/webos-env.sh"
 
 cd "$root"
+"$root/scripts/apply-patches.sh"
 cargo "+$WEBOS_RUST_TOOLCHAIN" build "${WEBOS_CARGO_ARGS[@]}" --release -p gfn-app -p gfn-probe
 
 # opennow-core is its own package in the OpenNOW submodule. Its TV flags are given here rather
