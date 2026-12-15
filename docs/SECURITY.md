@@ -32,8 +32,7 @@ to GitHub. It has no analytics of its own and sends nothing to this project.
 
 **Updates.** The app installs a new version only when you choose **Update now**. The package comes from
 this repository's GitHub releases over HTTPS, and is installed only if its SHA-256 matches the one
-GitHub reports for it.
+GitHub reports for it. LG's own installer does the rest, with the app's ordinary permissions.
 
-**Root.** On a rooted TV the app asks the Homebrew Channel's service for two things: to repair its own
-sandbox on 2019 Realtek TVs, and to install an update and open the app again. Without root it runs
-as any other app.
+**Root.** The app uses it for one thing: on 2019 Realtek TVs it asks the Homebrew Channel's service to
+repair the app's own sandbox. Everywhere else it runs as any other app.

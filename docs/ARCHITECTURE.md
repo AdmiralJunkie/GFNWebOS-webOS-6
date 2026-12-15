@@ -75,8 +75,8 @@ app, and the GitHub repository from the workspace's `repository` in `Cargo.toml`
 repository's GitHub releases for newer versions (`release.rs`) and shows, from their notes, the
 section in the interface's language (`### English` or `### Español`).
 
-**Update now** (`install.rs`) hands the package's address and SHA-256 to the Homebrew Channel's
-service, which downloads, checks and installs it, and passes its progress on to the window. The TV
-closes an app it replaces, so just before installing the app leaves a root shell behind, through the
-same service, that waits for the new version and opens it. Without a rooted Homebrew Channel the
-window shows a QR code to the release instead. Releasing: [RELEASING.md](RELEASING.md).
+**Update now** (`install.rs`) downloads the package, checks its SHA-256 and hands it to the TV's own
+installer through `luna-send-pub`, the Luna tool LG leaves in an app's sandbox for Developer Mode. The
+TV closes an app it replaces, so just before installing the app leaves a shell behind that waits for
+the new version and opens it. All of it runs as the app's own user. Where the TV refuses the call, the
+window shows a QR code to the release and how to install it by hand. Releasing: [RELEASING.md](RELEASING.md).

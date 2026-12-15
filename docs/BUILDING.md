@@ -99,7 +99,8 @@ cargo run -p gfn-app --features sim
 | `launching`, `queue`, `conflict` | Starting a game, the queue, a session already running |
 | `menu`, `mouse`, `keyboard`, `stats` | The in-game menu, mouse mode, keyboard, stats overlay |
 | `update`, `notes` | The library with a new version out, its notes |
-| `installing`, `manual-update` | An update downloading, and one that failed |
+| `installing`, `failed-update` | An update downloading, and one that failed |
+| `manual-update` | The notes on a TV that doesn't let the app install updates |
 | `error` | An error |
 
 Options:

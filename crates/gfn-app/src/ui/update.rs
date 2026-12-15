@@ -1,6 +1,6 @@
 //! The update window: the notes of the releases newer than this build, and a button that installs
-//! the newest one where the Homebrew Channel can. Elsewhere it shows a QR code to the release page.
-//! It opens by itself once after the app starts, and from the header's update button.
+//! the newest one. Where the TV doesn't allow that, it shows a QR code to the release page and how to
+//! install it by hand. It opens by itself once after the app starts, and from the header's update button.
 
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -110,7 +110,7 @@ impl App {
 
     /// Opens the window by itself, once, when nothing else is going on in the library.
     pub(super) fn offer_update(&mut self) {
-        let Some(newest) = self.releases.first().filter(|_| self.installable && !self.offered) else { return };
+        let Some(newest) = self.releases.first().filter(|_| !self.offered) else { return };
         let free = matches!(self.screen, Screen::Library)
             && self.library.detail.is_none()
             && self.menu.is_none()
@@ -163,7 +163,8 @@ impl App {
         let Some(notes) = &self.notes else { return Vec::new() };
         let choices: &[Choice] = match notes.stage {
             Stage::Offer => &[Choice::Install, Choice::Later],
-            Stage::Manual(_) => &[Choice::Close],
+            Stage::Manual(None) => &[Choice::Later],
+            Stage::Manual(Some(_)) => &[Choice::Close],
             Stage::Downloading(_) | Stage::Installing => &[],
         };
         let mut x = BOX.x + PAD;
@@ -299,7 +300,11 @@ impl App {
         let (about, color) = match &notes.stage {
             Stage::Manual(Some(error)) => (trf!("It wasn't installed: {error}", "No se instaló: {error}"), WARN),
             Stage::Manual(None) => (
-                trf!("You have {}. Install the new package the way you installed this one.", "Tienes la {}. Instala el paquete nuevo igual que instalaste este.", release::VERSION),
+                trf!(
+                    "You have {}. This TV doesn't let the app install updates: scan the code, download the new .ipk and install it over this app, without removing it. Your accounts and settings stay.",
+                    "Tienes la {}. Esta TV no deja que la app instale actualizaciones: escanea el código, descarga el nuevo .ipk e instálalo encima de esta app, sin borrarla. Conservas tus cuentas y ajustes.",
+                    release::VERSION
+                ),
                 DIM,
             ),
             _ => (
@@ -311,7 +316,9 @@ impl App {
                 DIM,
             ),
         };
-        p.text(window, &p.fit(&about, 26.0, false, BOX.w - 2.0 * PAD), x, y + 70.0, 26.0, color, false, Align::Left);
+        for (line, text) in p.wrap(&about, 26.0, BOX.w - 2.0 * PAD).iter().take(2).enumerate() {
+            p.text(window, text, x, y + 62.0 + line as f32 * 34.0, 26.0, color, false, Align::Left);
+        }
 
         let clip = p.area(Rect::new(x, NOTES_TOP, column, NOTES_BOTTOM - NOTES_TOP));
         window.clip(Some(clip));
@@ -353,9 +360,9 @@ impl App {
                 let scrolls = rows.len() > visible_rows();
                 let hint = match (scrolls, buttons.len() > 1) {
                     (true, true) => tr!("Up/Down  Scroll     Left/Right  Move     OK  Choose", "Arriba/Abajo  Desplazar     Izq./Der.  Mover     OK  Elegir"),
-                    (true, false) => tr!("Up/Down  Scroll     OK  Close", "Arriba/Abajo  Desplazar     OK  Cerrar"),
+                    (true, false) => tr!("Up/Down  Scroll", "Arriba/Abajo  Desplazar"),
                     (false, true) => tr!("Left/Right  Move     OK  Choose", "Izq./Der.  Mover     OK  Elegir"),
-                    (false, false) => tr!("OK  Close", "OK  Cerrar"),
+                    (false, false) => "",
                 };
                 p.text(window, hint, BOX.x + BOX.w - PAD, BUTTON_Y + 20.0, 26.0, DIM, false, Align::Right);
                 return;

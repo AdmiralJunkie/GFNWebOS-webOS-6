@@ -396,12 +396,17 @@ impl App {
                 self.install_progress(install::Progress::Downloading(64));
             }
             "manual-update" => {
+                self.preview_update(false);
+                self.installable = false;
+                self.open_notes();
+            }
+            "failed-update" => {
                 self.preview_update(true);
                 self.install_progress(install::Progress::Failed("Error: ENOSPC".into()));
             }
             other => {
                 return Err(format!(
-                    "--preview {other}: one of signin, provider, accounts, queue, launching, conflict, menu, stats, keyboard, error, controllers, settings, library, genres, detail, viewer, update, notes, installing, manual-update"
+                    "--preview {other}: one of signin, provider, accounts, queue, launching, conflict, menu, stats, keyboard, error, controllers, settings, library, genres, detail, viewer, update, notes, installing, manual-update, failed-update"
                 ));
             }
         }

@@ -35,7 +35,7 @@ Works on it:
   55 ms display lag;
 - HDR games, including Cyberpunk 2077 switching between HDR and SDR as it starts;
 - Steam in Big Picture, mouse mode with a controller, BeamNG.drive and Call of Duty;
-- updating itself through the Homebrew Channel, accounts and settings kept.
+- updating itself with the app's own user, without root, accounts and settings kept.
 
 ### LG OLED55C9PLA — tested by the upstream project
 
@@ -140,12 +140,17 @@ sooner than it seems.
 - **Covers.** The core asks for covers 900 pixels wide, about 290 KB each, and tiles are 240 wide.
   The app now asks for 300 pixels: about 50 KB each, so they also arrive sooner. The cache they are
   kept in stops at 64 MB on the TV.
-- **Installing.** LG's installer (`com.webos.appInstallService/dev/install`) refuses ordinary apps. The
-  Homebrew Channel's `install` calls it for them, after checking the SHA-256. It leaves the package
-  in `/tmp`, which is memory; the app removes it.
+- **Installing.** LG's installer (`com.webos.appInstallService/dev/install`) refuses an app that calls it
+  directly, but answers `/usr/bin/luna-send-pub`. LG ships that tool for Developer Mode, where
+  `ares-install` uses it, and an app's sandbox has it too. No root is involved. The package waits in
+  `/tmp`, which is memory, and the app removes it.
 - **Opening again.** The TV closes an app while it replaces it, so something else has to open the new
-  one: a shell started through the Homebrew Channel's `exec`. On the UM7400 the whole update takes
-  about 20 seconds.
+  one: a shell in a session of its own, which the TV leaves running. On the UM7400 the whole update
+  takes about 11 seconds.
+- **Not tried yet.** This was tested on a rooted TV, as the app's unprivileged user inside its sandbox.
+  A TV in Developer Mode without root gives the app the same tool and user, but none was at hand.
+  Before offering **Update now** the app asks for the list of installed apps, which takes the same
+  permission; if that is refused it shows the QR code.
 
 ## Verifying a fix
 

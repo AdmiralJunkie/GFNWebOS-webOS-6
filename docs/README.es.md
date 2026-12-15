@@ -141,8 +141,8 @@ con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus du
 - Revisa si hay [versiones nuevas](https://github.com/Maurxp/GFNwebOS/releases) al abrir y dos veces
   al día. Si hay una, muestra las novedades en el idioma de la interfaz y ofrece **Actualizar ahora** o
   **Más tarde**. Nada se instala hasta que tú lo elijas.
-- En una TV con root y Homebrew Channel, la app descarga, verifica e instala la actualización y se
-  vuelve a abrir sola. En las demás muestra un QR a la descarga.
+- La app descarga, verifica e instala la actualización y se vuelve a abrir sola, sin root ni otras
+  apps. Si una TV no lo permite, un QR lleva a la descarga.
 
 ## Televisores compatibles
 
@@ -188,14 +188,14 @@ La app aparece en el lanzador como **GFN webOS**.
 
 ## Actualizaciones
 
-Cuando sale una versión nueva, la app te avisa al abrir, con sus notas. En ambos casos conservas tus
-cuentas y ajustes:
+Cuando sale una versión nueva, la app te avisa al abrir, con sus notas. Elige **Actualizar ahora**: la
+app descarga el paquete de GitHub, verifica su SHA-256, lo instala y se vuelve a abrir, en menos de un
+minuto. Con **Más tarde** vuelve a preguntar al día siguiente, y la flecha de la cabecera abre la misma
+ventana cuando quieras. Conservas tus cuentas y ajustes.
 
-- **TV con root y Homebrew Channel:** elige **Actualizar ahora**. La app descarga el paquete de GitHub,
-  verifica su SHA-256, lo instala y se vuelve a abrir; tarda menos de un minuto. Con **Más tarde** vuelve
-  a preguntar al día siguiente, y la flecha de la cabecera abre la misma ventana cuando quieras.
-- **Modo desarrollador sin root:** LG no permite que una app instale otra. Escanea el QR en pantalla,
-  descarga el nuevo `.ipk` e instálalo como la primera vez.
+Funciona igual en modo desarrollador y en una TV con root. Si la tuya no lo permite, la ventana muestra
+un QR: escanéalo, descarga el nuevo `.ipk` e [instálalo](#instalación) como la primera vez, **encima de
+la app que ya tienes**. No la borres antes.
 
 > [!NOTE]
 > La versión 1.0.0 todavía no puede actualizarse sola: la siguiente hay que instalarla a mano una vez.
