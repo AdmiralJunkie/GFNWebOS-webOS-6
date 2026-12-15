@@ -15,7 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### English
 
 #### Added
-- Update from the TV: the app shows what is new and you choose **Update now** or **Later**. No root and no other app needed.
+- Update from the TV: the app opens with what is new and you choose **Update now** or **Later**. No root and no other app needed.
 - If a TV doesn't allow that, the app says how to install the new version by hand, with a QR code to it.
 - The notes of a new version are shown in the app's language only.
 
@@ -26,7 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Español
 
 #### Novedades
-- Actualización desde la TV: la app muestra lo nuevo y eliges **Actualizar ahora** o **Más tarde**. Sin root ni otras apps.
+- Actualización desde la TV: la app abre con las novedades y eliges **Actualizar ahora** o **Más tarde**. Sin root ni otras apps.
 - Si una TV no lo permite, la app explica cómo instalar la versión nueva a mano, con un QR para descargarla.
 - Las notas de una versión nueva se muestran solo en el idioma de la app.
 

@@ -188,10 +188,11 @@ La app aparece en el lanzador como **GFN webOS**.
 
 ## Actualizaciones
 
-Cuando sale una versión nueva, la app te avisa al abrir, con sus notas. Elige **Actualizar ahora**: la
-app descarga el paquete de GitHub, verifica su SHA-256, lo instala y se vuelve a abrir, en menos de un
-minuto. Con **Más tarde** vuelve a preguntar al día siguiente, y la flecha de la cabecera abre la misma
-ventana cuando quieras. Conservas tus cuentas y ajustes.
+Cuando sale una versión nueva, sus notas son lo primero que muestra la app al abrir. Elige **Actualizar
+ahora**: la app descarga el paquete de GitHub, verifica su SHA-256, lo instala y se vuelve a abrir, en
+menos de un minuto. Con **Más tarde** no vuelve a preguntar por esa versión, solo cuando salga otra más
+nueva; la flecha verde de la cabecera abre la ventana cuando quieras. Siempre instala la última
+versión, aunque te hayas saltado otras. Conservas tus cuentas y ajustes.
 
 Funciona igual en modo desarrollador y en una TV con root. Si la tuya no lo permite, la ventana muestra
 un QR: escanéalo, descarga el nuevo `.ipk` e [instálalo](#instalación) como la primera vez, **encima de

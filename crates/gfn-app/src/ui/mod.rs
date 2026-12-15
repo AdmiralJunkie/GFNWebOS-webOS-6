@@ -525,7 +525,6 @@ impl App {
                 }
                 self.library.set_games(games);
                 self.screen = Screen::Library;
-                self.offer_update();
             }
             account::Progress::LibraryFailed(message) => {
                 self.screen = Screen::Starting(tr!("Your library didn't load", "Tu biblioteca no cargó").into());
@@ -821,6 +820,10 @@ impl App {
 
     fn nav(&mut self, nav: Nav) {
         self.dirty = true;
+        if self.notes.is_some() {
+            self.notes_nav(nav);
+            return;
+        }
         if let Some(menu) = &mut self.menu {
             match nav {
                 Nav::Up => menu.step(false),
@@ -841,10 +844,6 @@ impl App {
         }
         if self.profiles.is_some() {
             self.profiles_nav(nav);
-            return;
-        }
-        if self.notes.is_some() {
-            self.notes_nav(nav);
             return;
         }
         match &self.screen {
@@ -981,6 +980,10 @@ impl App {
     }
 
     fn hover(&mut self) {
+        if self.notes.is_some() {
+            self.notes_hover();
+            return;
+        }
         let (x, y) = self.mouse;
         if self.menu.is_some() {
             if let Some((index, _)) = self.menu_buttons().into_iter().find(|(_, r)| r.contains(x, y)) {
@@ -994,10 +997,6 @@ impl App {
         }
         if self.profiles.is_some() {
             self.profiles_hover();
-            return;
-        }
-        if self.notes.is_some() {
-            self.notes_hover();
             return;
         }
         if matches!(self.screen, Screen::Library) {
@@ -1021,6 +1020,10 @@ impl App {
 
     fn click(&mut self) {
         self.dirty = true;
+        if self.notes.is_some() {
+            self.notes_click();
+            return;
+        }
         let (x, y) = self.mouse;
         if let Some(menu) = &self.menu {
             if let Some((index, _)) = self.menu_buttons().into_iter().find(|(_, r)| r.contains(x, y)) {
@@ -1031,10 +1034,6 @@ impl App {
         }
         if self.profiles.is_some() {
             self.profiles_click();
-            return;
-        }
-        if self.notes.is_some() {
-            self.notes_click();
             return;
         }
         if matches!(self.screen, Screen::Library) {
@@ -1085,6 +1084,7 @@ impl App {
     /// Draws a frame when anything changed. `video` is whether the simulator has a picture to
     /// show under the UI; `captured` whether the stream currently owns keyboard and mouse.
     pub fn render(&mut self, window: &mut Window, video: bool, captured: bool) -> bool {
+        self.offer_update();
         let moving = self.animate();
         let shoot = self.screenshot.as_ref().is_some_and(|(at, _)| Instant::now() >= *at);
         if !self.dirty && !moving && !shoot {
@@ -1102,9 +1102,9 @@ impl App {
         if self.stats_visible && self.is_streaming() {
             self.draw_stats(window);
         }
-        self.draw_notes(window);
         self.draw_profiles(window);
         self.draw_menu(window);
+        self.draw_notes(window);
         if shoot {
             self.save_screenshot(window);
         }

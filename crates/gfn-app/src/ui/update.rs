@@ -1,9 +1,10 @@
 //! The update window: the notes of the releases newer than this build, and a button that installs
 //! the newest one. Where the TV doesn't allow that, it shows a QR code to the release page and how to
-//! install it by hand. It opens by itself once after the app starts, and from the header's update button.
+//! install it by hand. It opens by itself as the app starts, before anything else, until "Later" is
+//! chosen for that version; the header's update button opens it at any time.
 
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use super::detail::{date_parts, month_name};
 use super::*;
@@ -21,8 +22,8 @@ const BULLET_INDENT: f32 = 36.0;
 /// Lines moved by one press: a line at a time is slow going on a remote.
 const STEP: usize = 3;
 const BUTTON_Y: f32 = BOX.y + BOX.h - PAD - 68.0;
-/// "Later" is asked again after this long; the header's button stays meanwhile.
-const LATER_SECS: u64 = 24 * 60 * 60;
+/// The window may open just as OK is pressed for what was under it: no choice is taken this soon.
+const SETTLE: Duration = Duration::from_millis(600);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Stage {
@@ -35,6 +36,7 @@ enum Stage {
 }
 
 pub(super) struct Notes {
+    opened: Instant,
     /// The first line shown.
     first: usize,
     stage: Stage,
@@ -105,25 +107,24 @@ impl App {
         }
         self.releases = newer;
         self.installable = installable;
-        self.offer_update();
     }
 
-    /// Opens the window by itself, once, when nothing else is going on in the library.
+    /// Opens the window by itself, once, over whatever the app starts with. Looked at before every
+    /// frame, so a release found while a game or the settings are open waits for the library.
     pub(super) fn offer_update(&mut self) {
         let Some(newest) = self.releases.first().filter(|_| !self.offered) else { return };
-        let free = matches!(self.screen, Screen::Library)
-            && self.library.detail.is_none()
-            && self.menu.is_none()
-            && self.profiles.is_none()
-            && self.notes.is_none()
-            && self.keyboard.is_none()
+        let free = match self.screen {
+            Screen::Starting(_) | Screen::SignIn { .. } => true,
+            Screen::Library => self.library.detail.is_none() && self.menu.is_none() && self.profiles.is_none() && self.keyboard.is_none(),
+            _ => false,
+        } && self.notes.is_none()
             && !self.quitting;
         if !free {
             return;
         }
         self.offered = true;
         let put_off = std::fs::read(self.later_path()).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-        if put_off.is_some_and(|stored| put_off_still(&stored, &newest.version, now())) {
+        if put_off.is_some_and(|stored| stored["version"] == newest.version.as_str()) {
             return;
         }
         self.open_notes();
@@ -137,7 +138,7 @@ impl App {
         let Some(newest) = self.releases.first() else { return };
         let url = if newest.url.is_empty() { release::releases_page() } else { newest.url.clone() };
         let stage = if self.installable { Stage::Offer } else { Stage::Manual(None) };
-        self.notes = Some(Notes { first: 0, stage, focus: 0, qr: crate::qr::pixels(&url), texture: None });
+        self.notes = Some(Notes { opened: Instant::now(), first: 0, stage, focus: 0, qr: crate::qr::pixels(&url), texture: None });
         self.dirty = true;
     }
 
@@ -201,6 +202,9 @@ impl App {
     }
 
     fn notes_choose(&mut self, choice: Choice) {
+        if self.notes.as_ref().is_none_or(|notes| notes.opened.elapsed() < SETTLE) {
+            return;
+        }
         let Some(newest) = self.releases.first() else { return };
         match choice {
             Choice::Install => {
@@ -208,7 +212,7 @@ impl App {
                 self.install_progress(Progress::Downloading(0));
             }
             Choice::Later => {
-                let stored = serde_json::json!({"version": newest.version, "until": now() + LATER_SECS});
+                let stored = serde_json::json!({"version": newest.version});
                 if let Err(error) = std::fs::write(self.later_path(), stored.to_string()) {
                     eprintln!("update-later.json: {error}");
                 }
@@ -309,8 +313,8 @@ impl App {
             ),
             _ => (
                 trf!(
-                    "You have {}. The app closes to update and opens again by itself; your accounts and settings stay.",
-                    "Tienes la {}. La app se cierra, se actualiza y se abre sola; conservas tus cuentas y ajustes.",
+                    "You have {}. The app closes to update and opens again by itself; your accounts and settings stay. If you choose Later, the green arrow in the library opens this window.",
+                    "Tienes la {}. La app se cierra, se actualiza y se abre sola; conservas tus cuentas y ajustes. Si eliges Más tarde, la flecha verde de la biblioteca abre esta ventana.",
                     release::VERSION
                 ),
                 DIM,
@@ -398,20 +402,11 @@ impl App {
         ];
         self.installable = true;
         self.library.set_update(true);
+        self.offered = true;
         if open {
             self.open_notes();
         }
     }
-}
-
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs())
-}
-
-/// Whether "Later" was chosen for this very version less than a day ago. A date further off than
-/// that comes from a TV whose clock was wrong.
-fn put_off_still(stored: &Value, version: &str, now: u64) -> bool {
-    stored["version"] == version && stored["until"].as_u64().is_some_and(|until| now < until && until <= now + LATER_SECS)
 }
 
 fn visible_rows() -> usize {
@@ -421,16 +416,6 @@ fn visible_rows() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn later_lasts_a_day_and_only_for_that_version() {
-        let stored = serde_json::json!({"version": "1.1.0", "until": 1_000_000});
-        assert!(put_off_still(&stored, "1.1.0", 999_999));
-        assert!(!put_off_still(&stored, "1.1.0", 1_000_000));
-        assert!(!put_off_still(&stored, "1.2.0", 999_999));
-        assert!(!put_off_still(&stored, "1.1.0", 10));
-        assert!(!put_off_still(&Value::Null, "1.1.0", 10));
-    }
 
     #[test]
     fn dates_read_as_day_month_year() {

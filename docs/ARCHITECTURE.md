@@ -73,7 +73,9 @@ interface icons (`assets/`) are built into `gfn-app`.
 `crates/gfn-app/build.rs` bakes the version from `pkg/appinfo.json`, the commit and its date into the
 app, and the GitHub repository from the workspace's `repository` in `Cargo.toml`. The app asks that
 repository's GitHub releases for newer versions (`release.rs`) and shows, from their notes, the
-section in the interface's language (`### English` or `### Español`).
+section in the interface's language (`### English` or `### Español`). The window (`ui/update.rs`) opens
+over the app's first screen. **Later** stores the version in `update-later.json`, and the window stays
+closed until there is a newer one.
 
 **Update now** (`install.rs`) downloads the package, checks its SHA-256 and hands it to the TV's own
 installer through `luna-send-pub`, the Luna tool LG leaves in an app's sandbox for Developer Mode. The

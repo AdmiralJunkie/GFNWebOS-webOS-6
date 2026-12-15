@@ -190,10 +190,11 @@ The app appears in the launcher as **GFN webOS**.
 
 ## Updating
 
-When a new version is out, the app tells you as it opens, with its notes. Choose **Update now**: the
-app downloads the package from GitHub, checks its SHA-256, installs it and opens again, in under a
-minute. With **Later** it asks again after a day, and the arrow in the library header opens the same
-window at any time. Your accounts and settings are kept.
+When a new version is out, its notes are the first thing the app shows as it opens. Choose **Update
+now**: the app downloads the package from GitHub, checks its SHA-256, installs it and opens again, in
+under a minute. With **Later** it doesn't ask again about that version, only when a newer one is out;
+the green arrow in the library header opens the window at any time. It always installs the latest
+version, whichever ones you skipped. Your accounts and settings are kept.
 
 It works the same in Developer Mode and on a rooted TV. If yours doesn't allow it, the window shows a
 QR code instead: scan it, download the new `.ipk` and [install it](#installing) as you did the first

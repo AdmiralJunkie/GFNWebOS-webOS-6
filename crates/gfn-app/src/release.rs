@@ -17,7 +17,10 @@ const REPO: &str = env!("GFN_REPO");
 /// Unauthenticated, GitHub allows 60 requests an hour from one address, which may be shared with
 /// other devices behind the same router: a check twice a day stays far under it.
 const RECHECK: Duration = Duration::from_secs(12 * 60 * 60);
-/// The TV may start before its network is up, or wake from standby without one for a while.
+/// The TV may start before its network is up, or wake from standby without one for a while. Soon at
+/// first, so that the update is still the first thing shown.
+const RETRIES_SOON: u32 = 10;
+const RETRY_SOON: Duration = Duration::from_secs(6);
 const RETRY: Duration = Duration::from_secs(5 * 60);
 const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_BODY: u64 = 2 * 1024 * 1024;
@@ -55,6 +58,7 @@ pub fn start(updates: Updates) {
             .user_agent(format!("gfn-webos/{VERSION}"))
             .build()
             .into();
+        let mut failures = 0;
         loop {
             let wait = match fetch(&agent) {
                 Ok(list) => {
@@ -68,7 +72,8 @@ pub fn start(updates: Updates) {
                 }
                 Err(error) => {
                     eprintln!("release check: {error}");
-                    RETRY
+                    failures += 1;
+                    if failures <= RETRIES_SOON { RETRY_SOON } else { RETRY }
                 }
             };
             std::thread::sleep(wait);
