@@ -12,6 +12,7 @@ and by comparing screen captures.
 - [Latency](#latency)
 - [Wi-Fi](#wi-fi)
 - [Reference frames](#reference-frames)
+- [Storage and updates](#storage-and-updates)
 - [Verifying a fix](#verifying-a-fix)
 
 ## Tested hardware
@@ -128,6 +129,22 @@ Other limits:
 The first try on the UM7400 showed no picture at all: the server's H.265 stream kept 15 reference
 frames, with which this TV's decoder stops. The app asks for 4
 (`patches/opennow-reference-frames.patch`).
+
+## Storage and updates
+
+Apps installed by hand, their data and the apps from LG's store share one partition, of 617 MB on
+the UM7400. Installing a package of 10 MB takes about 25 MB free for a moment, so space runs out
+sooner than it seems.
+
+- **Covers.** The core asks for covers 900 pixels wide, about 290 KB each, and tiles are 240 wide.
+  The app now asks for 300 pixels: about 50 KB each, so they also arrive sooner. The cache they are
+  kept in stops at 64 MB on the TV.
+- **Installing.** LG's installer (`com.webos.appInstallService/dev/install`) refuses ordinary apps. The
+  Homebrew Channel's `install` calls it for them, after checking the SHA-256. It leaves the package
+  in `/tmp`, which is memory; the app removes it.
+- **Opening again.** The TV closes an app while it replaces it, so something else has to open the new
+  one: a shell started through the Homebrew Channel's `exec`. On the UM7400 the whole update takes
+  about 20 seconds.
 
 ## Verifying a fix
 

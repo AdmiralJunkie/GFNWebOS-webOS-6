@@ -83,7 +83,7 @@ written in Rust:
     <td><img src="docs/screenshots/en/menu.jpg" alt="In-game menu"><br><sub><b>In-game menu</b>: mouse mode, keyboard, stats, end session</sub></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/screenshots/en/update.jpg" alt="A new version is available"><br><sub><b>Update notice</b>: release notes and a QR code to the download, right on the TV</sub></td>
+    <td colspan="2"><img src="docs/screenshots/en/update.jpg" alt="A new version is available"><br><sub><b>Updates from the TV</b>: what is new, in your language, and "Update now" or "Later"</sub></td>
   </tr>
 </table>
 
@@ -141,8 +141,10 @@ with sample data. Game names and artwork belong to their owners, see the
 ### Updates
 - The version, commit and date at the bottom of Settings.
 - A check for new [releases](https://github.com/Maurxp/GFNwebOS/releases) at start and twice a day.
-  When one is out, an arrow appears in the library header and opens its notes with a QR code to the
-  download. The app never installs anything by itself.
+  When one is out, the app shows what is new in the interface's language and offers **Update now** or
+  **Later**. Nothing is installed until you choose it.
+- On a rooted TV with the Homebrew Channel, the app downloads, checks and installs the update and
+  opens again by itself. Elsewhere it shows a QR code to the download.
 
 ## Supported TVs
 
@@ -188,9 +190,17 @@ The app appears in the launcher as **GFN webOS**.
 
 ## Updating
 
-When a new version is out, the app shows an arrow in the library header. Download the new `.ipk`
-from the release page (the QR code on screen leads there) and install it the same way: your accounts
-and settings are kept.
+When a new version is out, the app tells you as it opens, with its notes. Your accounts and settings
+are kept either way:
+
+- **Rooted TV with the Homebrew Channel:** choose **Update now**. The app downloads the package from
+  GitHub, checks its SHA-256, installs it and opens again; it takes under a minute. With **Later** it
+  asks again after a day, and the arrow in the library header opens the same window at any time.
+- **Developer Mode without root:** LG doesn't let an app install another. Scan the QR code on screen,
+  download the new `.ipk` and install it the way you did the first time.
+
+> [!NOTE]
+> Version 1.0.0 can't update itself yet: the version after it has to be installed by hand once.
 
 Every version and what changed in it is in the [changelog](CHANGELOG.md).
 
@@ -215,6 +225,8 @@ Requirements, Docker, the simulator and tests: **[docs/BUILDING.md](docs/BUILDIN
 | [docs/RELEASING.md](docs/RELEASING.md) | Versioning and how a release (and its `.ipk`) is published |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the crates fit together and what comes from OpenNOW |
 | [docs/TECHNICAL-NOTES.md](docs/TECHNICAL-NOTES.md) | What was learnt on real TVs: decoder quirks, freezes, latency, Wi-Fi |
+| [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) | Reporting problems, trying other TVs, sending changes |
+| [docs/SECURITY.md](docs/SECURITY.md) | Reporting a vulnerability, and what the app does with your account |
 | [CHANGELOG.md](CHANGELOG.md) | Every release |
 | [docs/README.es.md](docs/README.es.md) | Este README en español |
 
@@ -226,10 +238,9 @@ The OpenNOW core can do these, but GFNwebOS doesn't offer them yet:
 - Connecting and syncing Steam, Epic or Ubisoft accounts.
 - The parental PIN, pinging server regions, subscription and play-time details.
 - Microphone and voice chat; screenshots and recording.
-- Installing updates from inside the app.
 
 Not tried yet: 4K and 120 fps streams, free-tier accounts (ads in the queue) and most TV models.
-Issues and pull requests are welcome.
+Issues and pull requests are welcome: see [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
 
 ## Credits
 

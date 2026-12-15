@@ -81,7 +81,7 @@ GFNwebOS es una app nativa escrita en Rust:
     <td><img src="screenshots/es/menu.jpg" alt="Menú del juego"><br><sub><b>Menú en el juego</b>: modo mouse, teclado, estadísticas, terminar sesión</sub></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="screenshots/es/update.jpg" alt="Nueva versión disponible"><br><sub><b>Aviso de actualización</b>: notas de la versión y un QR a la descarga, en la misma TV</sub></td>
+    <td colspan="2"><img src="screenshots/es/update.jpg" alt="Nueva versión disponible"><br><sub><b>Actualizaciones desde la TV</b>: las novedades en tu idioma, y "Actualizar ahora" o "Más tarde"</sub></td>
   </tr>
 </table>
 
@@ -139,8 +139,10 @@ con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus du
 ### Actualizaciones
 - La versión, el commit y la fecha al pie de Ajustes.
 - Revisa si hay [versiones nuevas](https://github.com/Maurxp/GFNwebOS/releases) al abrir y dos veces
-  al día. Si hay una, aparece una flecha en la cabecera de la biblioteca que abre sus notas con un QR a
-  la descarga. La app nunca instala nada por su cuenta.
+  al día. Si hay una, muestra las novedades en el idioma de la interfaz y ofrece **Actualizar ahora** o
+  **Más tarde**. Nada se instala hasta que tú lo elijas.
+- En una TV con root y Homebrew Channel, la app descarga, verifica e instala la actualización y se
+  vuelve a abrir sola. En las demás muestra un QR a la descarga.
 
 ## Televisores compatibles
 
@@ -186,9 +188,17 @@ La app aparece en el lanzador como **GFN webOS**.
 
 ## Actualizaciones
 
-Cuando sale una versión nueva, la app muestra una flecha en la cabecera de la biblioteca. Descarga el
-nuevo `.ipk` desde la página de la versión (el QR en pantalla lleva ahí) e instálalo igual que antes:
-tus cuentas y ajustes se conservan.
+Cuando sale una versión nueva, la app te avisa al abrir, con sus notas. En ambos casos conservas tus
+cuentas y ajustes:
+
+- **TV con root y Homebrew Channel:** elige **Actualizar ahora**. La app descarga el paquete de GitHub,
+  verifica su SHA-256, lo instala y se vuelve a abrir; tarda menos de un minuto. Con **Más tarde** vuelve
+  a preguntar al día siguiente, y la flecha de la cabecera abre la misma ventana cuando quieras.
+- **Modo desarrollador sin root:** LG no permite que una app instale otra. Escanea el QR en pantalla,
+  descarga el nuevo `.ipk` e instálalo como la primera vez.
+
+> [!NOTE]
+> La versión 1.0.0 todavía no puede actualizarse sola: la siguiente hay que instalarla a mano una vez.
 
 Cada versión y sus cambios están en el [registro de cambios](../CHANGELOG.md).
 
@@ -216,6 +226,8 @@ La documentación técnica está en inglés:
 | [RELEASING.md](RELEASING.md) | Versionamiento y cómo se publica una versión (y su `.ipk`) |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Cómo encajan los crates y qué viene de OpenNOW |
 | [TECHNICAL-NOTES.md](TECHNICAL-NOTES.md) | Lo aprendido en televisores reales: decodificador, congelamientos, latencia, Wi-Fi |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Reportar problemas, probar otros televisores, enviar cambios |
+| [SECURITY.md](SECURITY.md) | Reportar una vulnerabilidad, y qué hace la app con tu cuenta |
 | [CHANGELOG.md](../CHANGELOG.md) | Todas las versiones |
 
 ## Pendientes
@@ -226,10 +238,9 @@ El núcleo de OpenNOW puede hacer esto, pero GFNwebOS aún no lo ofrece:
 - Vincular y sincronizar cuentas de Steam, Epic o Ubisoft.
 - PIN parental, medir el ping a las regiones, datos de suscripción y tiempo de juego.
 - Micrófono y chat de voz; capturas y grabación.
-- Instalar actualizaciones desde la propia app.
 
 Sin probar aún: 4K y 120 fps, cuentas gratuitas (anuncios en la fila) y la mayoría de modelos de TV.
-Los reportes y pull requests son bienvenidos.
+Los reportes y pull requests son bienvenidos: ver [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Créditos
 

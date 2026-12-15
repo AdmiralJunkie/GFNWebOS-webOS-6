@@ -24,7 +24,7 @@ itself comes from [OpenNOW](https://github.com/OpenCloudGaming/OpenNOW).
 
 | Crate | What it does |
 | --- | --- |
-| `gfn-app` | The app: the UI and its screens (`ui/`), accounts, settings, the interface language (`lang.rs`), the release check, Bluetooth pairing, the sandbox repair for Realtek TVs, and wiring the streaming engine to the TV |
+| `gfn-app` | The app: the UI and its screens (`ui/`), accounts, settings, the interface language (`lang.rs`), the release check and the updates (`release.rs`, `install.rs`), Bluetooth pairing, the sandbox repair for Realtek TVs, and wiring the streaming engine to the TV |
 | `gfn-core-client` | Talks to `opennow-core`, the child process that owns NVIDIA sign-in, sessions and the catalog, over newline-delimited JSON |
 | `gfn-sink` | The streaming engine's media backend: queues video access units and Opus audio, and feeds Starfish, NDL or the simulator's software decoder |
 | `gfn-starfish` | Live video through LG's Starfish media pipeline: the load payload, the even frame timing (`pacing.rs`) and decoder recovery |
@@ -51,6 +51,7 @@ applied by `scripts/apply-patches.sh`, which `scripts/build-ipk.sh` and CI run b
 
 | Patch | Why |
 | --- | --- |
+| `opennow-artwork-cache-size.patch` | Keep the cache of covers and screenshots to 64 MB on the TV, instead of 512 MB |
 | `opennow-catalog-language.patch` | Ask the catalog for genres and descriptions in the interface's language (`es_419` for Spanish) |
 | `opennow-frame-header.patch` | Find the picture after GFN's frame header by the header's length, not by the first start code |
 | `opennow-keep-resolution.patch` | Tell the server not to lower the resolution on its own (from BelkaDev) |
@@ -68,5 +69,11 @@ interface icons (`assets/`) are built into `gfn-app`.
 
 `crates/gfn-app/build.rs` bakes the version from `pkg/appinfo.json`, the commit and its date into the
 app, and the GitHub repository from the workspace's `repository` in `Cargo.toml`. The app asks that
-repository's GitHub releases for newer versions (`release.rs`). Releasing:
-[RELEASING.md](RELEASING.md).
+repository's GitHub releases for newer versions (`release.rs`) and shows, from their notes, the
+section in the interface's language (`### English` or `### Español`).
+
+**Update now** (`install.rs`) hands the package's address and SHA-256 to the Homebrew Channel's
+service, which downloads, checks and installs it, and passes its progress on to the window. The TV
+closes an app it replaces, so just before installing the app leaves a root shell behind, through the
+same service, that waits for the new version and opens it. Without a rooted Homebrew Channel the
+window shows a QR code to the release instead. Releasing: [RELEASING.md](RELEASING.md).

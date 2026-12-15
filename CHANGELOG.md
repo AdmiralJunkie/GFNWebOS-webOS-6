@@ -12,6 +12,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### English
+
+#### Added
+- Update from the TV: the app shows what is new and you choose **Update now** or **Later**. It needs a rooted TV with the Homebrew Channel; others still get a QR code to the download.
+- The notes of a new version are shown in the app's language only.
+
+#### Changed
+- Covers are downloaded at the size they are shown: about six times smaller, so they appear sooner.
+- The covers and screenshots kept on the TV take at most 64 MB.
+
+### Español
+
+#### Novedades
+- Actualización desde la TV: la app muestra lo nuevo y eliges **Actualizar ahora** o **Más tarde**. Necesita una TV con root y Homebrew Channel; las demás siguen viendo un QR a la descarga.
+- Las notas de una versión nueva se muestran solo en el idioma de la app.
+
+#### Cambios
+- Las carátulas se descargan al tamaño en que se ven: pesan unas seis veces menos y aparecen antes.
+- Las carátulas y capturas guardadas en la TV ocupan como máximo 64 MB.
+
 ## [1.0.0] - 2026-12-14
 
 ### English
