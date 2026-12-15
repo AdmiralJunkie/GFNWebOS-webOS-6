@@ -1,0 +1,6 @@
+# The build runs on Linux: keep LF in every checkout, also with core.autocrlf on Windows.
+* text=auto eol=lf
+*.png binary
+*.ttf binary
+*.otf binary
+*.jpg binary
