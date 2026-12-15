@@ -1,7 +1,11 @@
 # Changelog
 
-Every release of GFNwebOS, newest first. The section of a version is also its release notes on
-GitHub and in the app's "New version" window on the TV, so keep each line short.
+Every release of GFNwebOS, newest first, in English and Spanish. The section of a version is also
+its release notes on GitHub and in the app's "New version" window on the TV, so keep each line short.
+
+Todas las versiones de GFNwebOS, de la más reciente a la más antigua, en inglés y español. La sección
+de cada versión es también su nota en GitHub y en la ventana "Nueva versión" de la app en la TV, así
+que cada línea debe ser corta.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/). How a release is made: [docs/RELEASING.md](docs/RELEASING.md).
@@ -10,9 +14,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [1.0.0] - 2026-12-14
 
+### English
+
 The first release of GFNwebOS.
 
-### Added
+#### Added
 - Spanish (Latin America) interface, with a language choice in Settings that follows the TV's until it is set.
 - Game genres and descriptions in the interface's language; games are started in Spanish when they offer it.
 - "Who's playing?" account picker: every saved account with its e-mail and provider, and a + to add one.
@@ -23,14 +29,40 @@ The first release of GFNwebOS.
 - A mouse driven by the controller or the remote's arrows, for launchers that need a pointer.
 - Support for 2019 LG TVs with a Realtek board (k5lp, k3lp), whose app sandbox is repaired at start.
 - New app icon and the person button in the library header.
+- Releases built and published by GitHub, with the .ipk and its SHA-256.
 
-### Fixed
+#### Fixed
 - The picture no longer freezes when a game switches between HDR and SDR (Cyberpunk 2077 does while it starts).
 - The picture no longer stops after frames whose header looked like video data.
 - No picture at all on the k5lp's decoder: the server is asked for at most 4 reference frames.
 - The stream keeps the resolution you chose instead of dropping to 540p.
 - Stutter every half second over Wi-Fi: Wi-Fi Direct listening is paused during a stream.
 - Even frame timing for the TV's decoder when frames arrive unevenly over Wi-Fi.
+
+### Español
+
+La primera versión de GFNwebOS.
+
+#### Novedades
+- Interfaz en español (Latinoamérica), con un ajuste de idioma que sigue el de la TV hasta que se elige uno.
+- Géneros y descripciones de los juegos en el idioma de la interfaz; los juegos abren en español cuando lo ofrecen.
+- Selector "¿Quién va a jugar?": cada cuenta guardada con su correo y proveedor, y un + para agregar otra.
+- La app abre con la última cuenta usada; al elegir otra se carga su biblioteca.
+- Inicio de sesión con Digevo y los demás operadores regionales de GeForce NOW, además de NVIDIA.
+- Ajuste de región del servidor, recordado por proveedor, y Steam en Big Picture o en escritorio.
+- El HDR se pide solo para los juegos que lo tienen.
+- Un ratón que se mueve con el mando o las flechas del control, para los lanzadores que lo piden.
+- Soporte para televisores LG 2019 con placa Realtek (k5lp, k3lp), cuyo sandbox se repara al iniciar.
+- Nuevo ícono de la app y el botón de perfil en la cabecera de la biblioteca.
+- Versiones compiladas y publicadas por GitHub, con el .ipk y su SHA-256.
+
+#### Correcciones
+- La imagen ya no se congela cuando un juego cambia entre HDR y SDR (Cyberpunk 2077 lo hace al iniciar).
+- La imagen ya no se detiene tras cuadros cuya cabecera parecía video.
+- Sin imagen en el decodificador del k5lp: ahora se piden como máximo 4 cuadros de referencia.
+- La transmisión mantiene la resolución elegida en vez de bajar a 540p.
+- Tirones cada medio segundo por Wi-Fi: la búsqueda de Wi-Fi Direct se pausa durante el juego.
+- Tiempos de cuadro parejos para el decodificador cuando los cuadros llegan desiguales por Wi-Fi.
 
 [Unreleased]: https://github.com/Maurxp/GFNwebOS/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/Maurxp/GFNwebOS/releases/tag/v1.0.0

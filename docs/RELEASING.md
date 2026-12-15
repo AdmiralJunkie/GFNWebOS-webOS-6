@@ -26,9 +26,10 @@ All work lands on `main`. Every push to `main` runs the tests in CI.
 ## Making a release
 
 1. **Write the notes.** In [CHANGELOG.md](../CHANGELOG.md), move what is under `## [Unreleased]`
-   into a new section `## [X.Y.Z] - YYYY-MM-DD`, under `### Added`, `### Changed` and `### Fixed`.
-   That section becomes the release notes on GitHub **and in the app's "New version" window on the
-   TV**, so keep the lines short. Add the comparison link at the bottom.
+   into a new section `## [X.Y.Z] - YYYY-MM-DD`, written twice: under `### English` (`#### Added`,
+   `#### Changed`, `#### Fixed`) and under `### Español` (`#### Novedades`, `#### Cambios`,
+   `#### Correcciones`). That section becomes the release notes on GitHub **and in the app's "New
+   version" window on the TV**, so keep the lines short. Add the comparison link at the bottom.
 2. **Set the version:**
 
    ```sh
