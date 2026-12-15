@@ -23,6 +23,7 @@ mod art;
 mod bluetooth;
 mod crash;
 mod gfx;
+mod install;
 mod lang;
 mod qr;
 mod release;
@@ -54,8 +55,10 @@ pub enum Update {
     Account(account::Progress),
     Art { url: String, pixels: Option<art::Pixels> },
     Bluetooth(bluetooth::Snapshot),
-    /// Published releases newer than this build, newest first.
-    Releases(Vec<release::Release>),
+    /// Published releases newer than this build, newest first, and whether the app can install them.
+    Releases { newer: Vec<release::Release>, installable: bool },
+    /// The update being installed.
+    Install(install::Progress),
     Session(session::Progress),
 }
 

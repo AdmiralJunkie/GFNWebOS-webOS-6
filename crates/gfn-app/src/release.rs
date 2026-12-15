@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::{Update, Updates};
+use crate::lang::Language;
+use crate::{Update, Updates, install};
 
 pub const VERSION: &str = env!("GFN_VERSION");
 /// Empty when built without git.
@@ -29,6 +30,17 @@ pub struct Release {
     /// Markdown, as written on GitHub.
     pub notes: String,
     pub url: String,
+    /// Absent from a release this app cannot install by itself.
+    pub package: Option<Package>,
+}
+
+/// A release's `.ipk`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Package {
+    pub url: String,
+    /// In hexadecimal, as GitHub worked it out when the file was uploaded.
+    pub sha256: String,
+    pub size: u64,
 }
 
 pub fn releases_page() -> String {
@@ -48,7 +60,8 @@ pub fn start(updates: Updates) {
                 Ok(list) => {
                     let newer = newer(&list, VERSION);
                     println!("release check: {} newer than {VERSION}", newer.len());
-                    if updates.send(Update::Releases(newer)).is_err() {
+                    let installable = newer.first().is_some_and(|newest| newest.package.is_some()) && install::available();
+                    if updates.send(Update::Releases { newer, installable }).is_err() {
                         return;
                     }
                     RECHECK
@@ -99,11 +112,44 @@ fn newer(list: &Value, current: &str) -> Vec<Release> {
             let version = parse_version(tag).filter(|version| *version > current)?;
             let text = |key: &str| release[key].as_str().unwrap_or_default().to_owned();
             let date = text("published_at").get(..10).unwrap_or_default().to_owned();
-            Some((version, Release { version: tag.trim_start_matches('v').to_owned(), date, notes: text("body"), url: text("html_url") }))
+            Some((version, Release { version: tag.trim_start_matches('v').to_owned(), date, notes: text("body"), url: text("html_url"), package: package(release) }))
         })
         .collect();
     found.sort_by(|a, b| b.0.cmp(&a.0));
     found.into_iter().map(|(_, release)| release).collect()
+}
+
+/// Only a file of this repository's releases, with its checksum, is ever handed to the installer.
+fn package(release: &Value) -> Option<Package> {
+    release["assets"].as_array()?.iter().find_map(|asset| {
+        let url = asset["browser_download_url"].as_str()?;
+        let sha256 = asset["digest"].as_str()?.strip_prefix("sha256:")?;
+        let ours = url.strip_prefix("https://github.com/")?.strip_prefix(REPO)?.starts_with("/releases/download/");
+        let valid = ours && url.ends_with(".ipk") && sha256.len() == 64 && sha256.bytes().all(|c| c.is_ascii_hexdigit());
+        valid.then(|| Package { url: url.to_owned(), sha256: sha256.to_ascii_lowercase(), size: asset["size"].as_u64().unwrap_or(0) })
+    })
+}
+
+/// The notes in `language`. CHANGELOG.md writes each release once under a heading with each
+/// language's name; notes without them are shown whole.
+pub fn notes_in(markdown: &str, language: Language) -> String {
+    let heading = |line: &str| {
+        let name = line.trim().strip_prefix('#')?.trim_start_matches('#').trim();
+        Language::ALL.into_iter().find(|language| language.name().eq_ignore_ascii_case(name))
+    };
+    if !markdown.lines().any(|line| heading(line) == Some(language)) {
+        return markdown.to_owned();
+    }
+    let mut section = None;
+    let mut kept = Vec::new();
+    for line in markdown.lines() {
+        if let Some(language) = heading(line) {
+            section = Some(language);
+        } else if section.is_none_or(|section| section == language) {
+            kept.push(line);
+        }
+    }
+    kept.join("\n").trim().to_owned()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,6 +246,27 @@ mod tests {
         assert_eq!(newer[1].date, "2026-11-02");
         assert!(super::newer(&list, "0.10.0").is_empty());
         assert!(super::newer(&json!({"message": "Not Found"}), "0.1.0").is_empty());
+    }
+
+    #[test]
+    fn only_this_repositorys_packages_with_a_checksum_are_installed() {
+        let asset = |url: String, digest: &str| json!({"assets": [{"browser_download_url": url, "digest": digest, "size": 10}]});
+        let url = format!("https://github.com/{REPO}/releases/download/v1.1.0/app_1.1.0_arm.ipk");
+        let digest = format!("sha256:{}", "AB".repeat(32));
+        assert_eq!(package(&asset(url.clone(), &digest)), Some(Package { url: url.clone(), sha256: "ab".repeat(32), size: 10 }));
+        assert_eq!(package(&asset(url.clone(), "")), None);
+        assert_eq!(package(&asset(url.replace(".ipk", ".txt"), &digest)), None);
+        assert_eq!(package(&asset("https://github.com/o/r/releases/download/v1/app.ipk".into(), &digest)), None);
+        assert_eq!(package(&json!({})), None);
+    }
+
+    #[test]
+    fn notes_are_shown_in_the_interfaces_language() {
+        let notes = "### English\n\nFirst.\n\n#### Added\n- Spanish\r\n\n### Español\n\nPrimera.\n\n#### Novedades\n- Español\n";
+        assert_eq!(notes_in(notes, Language::Spanish), "Primera.\n\n#### Novedades\n- Español");
+        assert_eq!(notes_in(notes, Language::English), "First.\n\n#### Added\n- Spanish");
+        assert_eq!(notes_in("- Only this", Language::Spanish), "- Only this");
+        assert_eq!(notes_in("### English\n- Only this", Language::Spanish), "### English\n- Only this");
     }
 
     #[test]

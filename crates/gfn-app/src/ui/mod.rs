@@ -17,6 +17,7 @@ use serde_json::Value;
 use crate::account::{self, Game, ProviderChoice, ProviderPrompt, Region, SavedAccount};
 use crate::art;
 use crate::bluetooth::{self, Command, Status};
+use crate::install;
 use crate::release::Release;
 use crate::lang::{self, Language, tr, trf};
 use crate::gfx::{Align, CANVAS_H, CANVAS_W, Icon, Painter, Rect, Rgba};
@@ -221,8 +222,12 @@ pub struct App {
     pointer: Option<(f32, f32)>,
     /// Published releases newer than this build, newest first.
     releases: Vec<Release>,
+    /// The app can install them itself.
+    installable: bool,
     /// Their notes, open over the library.
     notes: Option<Notes>,
+    /// The newest one has been offered since the app started.
+    offered: bool,
     /// The account picker, open over the library.
     profiles: Option<Profiles>,
     last_render: Instant,
@@ -282,7 +287,9 @@ impl App {
             mouse_mode: false,
             pointer: None,
             releases: Vec::new(),
+            installable: false,
             notes: None,
+            offered: false,
             profiles: None,
             last_render: Instant::now(),
             dirty: true,
@@ -384,9 +391,17 @@ impl App {
             "viewer" => self.preview_detail(true),
             "update" => self.preview_update(false),
             "notes" => self.preview_update(true),
+            "installing" => {
+                self.preview_update(true);
+                self.install_progress(install::Progress::Downloading(64));
+            }
+            "manual-update" => {
+                self.preview_update(true);
+                self.install_progress(install::Progress::Failed("Error: ENOSPC".into()));
+            }
             other => {
                 return Err(format!(
-                    "--preview {other}: one of signin, provider, accounts, queue, launching, conflict, menu, stats, keyboard, error, controllers, settings, library, genres, detail, viewer, update, notes"
+                    "--preview {other}: one of signin, provider, accounts, queue, launching, conflict, menu, stats, keyboard, error, controllers, settings, library, genres, detail, viewer, update, notes, installing, manual-update"
                 ));
             }
         }
@@ -463,13 +478,8 @@ impl App {
             },
             Update::Session(progress) => self.session_progress(progress, input),
             Update::Bluetooth(snapshot) => self.controllers = snapshot,
-            Update::Releases(releases) => {
-                self.library.set_update(!releases.is_empty());
-                if releases.is_empty() {
-                    self.notes = None;
-                }
-                self.releases = releases;
-            }
+            Update::Releases { newer, installable } => self.found_releases(newer, installable),
+            Update::Install(progress) => self.install_progress(progress),
         }
     }
 
@@ -505,6 +515,7 @@ impl App {
             account::Progress::Library(games) => {
                 self.library.set_games(games);
                 self.screen = Screen::Library;
+                self.offer_update();
             }
             account::Progress::LibraryFailed(message) => {
                 self.screen = Screen::Starting(tr!("Your library didn't load", "Tu biblioteca no cargó").into());
@@ -976,6 +987,7 @@ impl App {
             return;
         }
         if self.notes.is_some() {
+            self.notes_hover();
             return;
         }
         if matches!(self.screen, Screen::Library) {

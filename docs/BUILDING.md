@@ -104,7 +104,9 @@ cargo run -p gfn-app --features sim
 | `settings`, `controllers` | Settings, Bluetooth pairing |
 | `launching`, `queue`, `conflict` | Starting a game, the queue, a session already running |
 | `menu`, `mouse`, `keyboard`, `stats` | The in-game menu, mouse mode, keyboard, stats overlay |
-| `update`, `notes`, `error` | A new version, its notes, an error |
+| `update`, `notes` | The library with a new version out, its notes |
+| `installing`, `manual-update` | An update downloading, and one that failed |
+| `error` | An error |
 
 Options:
 

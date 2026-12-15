@@ -55,7 +55,9 @@ All work lands on `main`. Every push to `main` runs the tests in CI.
    afterwards. Follow it in the repository's **Actions** tab.
 
 5. **Check it.** Within half a day, or at the next start, the app on the TV shows an arrow in the
-   library header; its window shows the notes and a QR code to the release.
+   library header, and offers to install it from its window, with the notes in the app's language. To
+   try that window before a release, build the app with a lower version than the latest one and
+   install it: it will offer the real release.
 
 ## Why CI builds the .ipk
 

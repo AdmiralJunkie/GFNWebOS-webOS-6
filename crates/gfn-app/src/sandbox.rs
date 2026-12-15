@@ -59,11 +59,15 @@ fn call(uri: &str, payload: &Value, timeout: Duration) -> Result<Value, String> 
     replies.recv_timeout(timeout).map(|reply| reply.payload).map_err(|_| format!("No answer from {uri}."))
 }
 
+/// Whether `id` is a plain app id and `dir` where the TV installs it: both safe to quote in a shell.
+pub fn installed_at(dir: &str, id: &str) -> bool {
+    let plain = !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'));
+    plain && ["/media/developer", "/media/cryptofs"].iter().any(|root| dir == format!("{root}/apps/usr/palm/applications/{id}"))
+}
+
 /// Both values end up in a root shell, so nothing but a plain install path and id gets there.
 fn command(dir: &str, id: &str) -> Result<String, String> {
-    let plain = !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'));
-    let installed = ["/media/developer", "/media/cryptofs"].iter().any(|root| dir == format!("{root}/apps/usr/palm/applications/{id}"));
-    if !plain || !installed {
+    if !installed_at(dir, id) {
         return Err(format!("The app is not installed where the repair expects it ({dir})."));
     }
     Ok(format!(
