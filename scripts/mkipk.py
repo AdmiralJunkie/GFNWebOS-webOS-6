@@ -47,6 +47,16 @@ def ar(members):
     return bytes(out)
 
 
+# What is compiled into the programs asks for its licence text to travel with them.
+LICENSES = {
+    "GFNwebOS-GPL-3.0.txt": "LICENSE",
+    "THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md",
+    "OpenNOW-MIT.txt": "vendor/OpenNOW/LICENSE",
+    "Opus-BSD.txt": "vendor/OpenNOW/native/opennow-streamer/vendor/audiopus-sys/opus/COPYING",
+    "Inter-OFL.txt": "assets/fonts/OFL.txt",
+}
+
+
 def main():
     binary, out_dir, extras = Path(sys.argv[1]), Path(sys.argv[2]), [Path(p) for p in sys.argv[3:]]
     appinfo = json.loads((ROOT / "pkg/appinfo.json").read_text())
@@ -57,10 +67,9 @@ def main():
         (f"{app_dir}/appinfo.json", json.dumps(appinfo, indent=2).encode(), 0o644),
         (f"{app_dir}/{appinfo['main']}", binary.read_bytes(), 0o755),
         (f"{app_dir}/icon.png", (ROOT / "pkg/icon.png").read_bytes(), 0o644),
-        # The Inter fonts are compiled into the app binary; OFL 1.1 requires its text to travel with them.
-        (f"{app_dir}/licenses/OFL-Inter.txt", (ROOT / "assets/fonts/OFL.txt").read_bytes(), 0o644),
         (f"usr/palm/packages/{app_id}/packageinfo.json", json.dumps(packageinfo, indent=2).encode(), 0o644),
     ] + [(f"{app_dir}/{extra.name}", extra.read_bytes(), 0o755) for extra in extras]
+    data += [(f"{app_dir}/licenses/{name}", (ROOT / path).read_bytes(), 0o644) for name, path in LICENSES.items()]
     installed_kb = sum(len(body) for _, body, _ in data) // 1024 + 1
     control = (f"Package: {app_id}\nVersion: {version}\nSection: misc\nPriority: optional\n"
                f"Architecture: arm\nInstalled-Size: {installed_kb}\nMaintainer: gfn-webos\n"

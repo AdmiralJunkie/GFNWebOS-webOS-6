@@ -36,26 +36,29 @@ itself comes from [OpenNOW](https://github.com/OpenCloudGaming/OpenNOW).
 `native/` holds the C side: `starfish.c`/`starfish.h` and `compat/getauxval.c` from
 [PlxNative](https://github.com/GLinnik21/plx-native), plus `luna.c` (the luna bus) and `elog.c`.
 
-## OpenNOW and the patches
+## OpenNOW
 
-`vendor/OpenNOW` is a git submodule pointing at [duffpl/OpenNOW](https://github.com/duffpl/OpenNOW),
-branch `webos`, a fork of OpenNOW with a webOS build of the core and an embeddable media platform for
-the streaming engine. From it GFNwebOS uses:
+`vendor/OpenNOW` holds the parts of [OpenNOW](https://github.com/OpenCloudGaming/OpenNOW) the app is
+built on. They are ordinary files of this repository, so a build needs no other project's:
 
 - `opennow-core`: account sign-in, the library, sessions, the queue and settings, spoken to over
   OpenNOW's JSON protocol;
 - the NVST streaming engine (`opennow-streamer`): transport, audio and input.
 
-The submodule is kept as it is upstream. GFNwebOS's own changes to it live in `patches/` and are
-applied by `scripts/apply-patches.sh`, which `scripts/build-ipk.sh` and CI run before building:
+They come from [duffpl/OpenNOW](https://github.com/duffpl/OpenNOW), branch `webos`, which added a webOS
+build of the core and an embeddable media platform for the streaming engine. The desktop platforms
+were left out. [vendor/OpenNOW/README.md](../vendor/OpenNOW/README.md) says which commit it was and how
+to take a later change from OpenNOW.
 
-| Patch | Why |
+GFNwebOS's own changes to them:
+
+| Change | Where |
 | --- | --- |
-| `opennow-artwork-cache-size.patch` | Keep the cache of covers and screenshots to 64 MB on the TV, instead of 512 MB |
-| `opennow-catalog-language.patch` | Ask the catalog for genres and descriptions in the interface's language (`es_419` for Spanish) |
-| `opennow-frame-header.patch` | Find the picture after GFN's frame header by the header's length, not by the first start code |
-| `opennow-keep-resolution.patch` | Tell the server not to lower the resolution on its own (from BelkaDev) |
-| `opennow-reference-frames.patch` | Ask for at most 4 reference frames, which the k5lp decoder needs |
+| Covers and screenshots kept on the TV stop at 64 MB, instead of 512 MB | `opennow-core/src/artwork_cache.rs` |
+| The catalog is asked for genres and descriptions in the interface's language (`es_419` for Spanish) | `opennow-core/src/gfn/catalog.rs`, `language.rs` |
+| The picture is found after GFN's frame header by the header's length, not by the first start code | `opennow-streamer-transport/src/nvst.rs` |
+| The server is told not to lower the resolution on its own (from BelkaDev) | `opennow-streamer-core/src/nvst_rtsp.rs` |
+| At most 4 reference frames are asked for, which the k5lp decoder needs | `opennow-streamer-core/src/nvst_rtsp.rs` |
 
 [TECHNICAL-NOTES.md](TECHNICAL-NOTES.md) explains the problems behind them.
 

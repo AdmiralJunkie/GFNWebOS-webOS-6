@@ -209,7 +209,7 @@ webosbrew; se incluye una imagen de Docker lista, y la misma interfaz corre como
 escritorio**.
 
 ```sh
-git clone --recursive https://github.com/Maurxp/GFNwebOS.git
+git clone https://github.com/Maurxp/GFNwebOS.git
 cd GFNwebOS
 scripts/build-ipk.sh        # → build/io.github.gfnwebos_<versión>_arm.ipk
 ```

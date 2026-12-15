@@ -62,8 +62,7 @@ All work lands on `main`. Every push to `main` runs the tests in CI.
 ## Why CI builds the .ipk
 
 The package is built from the tagged commit in a clean, pinned environment (the same NDK and Rust
-nightly every time), with the patches applied and the tests passed, and the release lists its
-SHA-256. A package built by hand on a workstation could carry local changes or a different toolchain,
+nightly every time), with the tests passed, and the release lists its SHA-256. A package built by hand on a workstation could carry local changes or a different toolchain,
 and nobody could tell which commit it came from.
 
 ## If something goes wrong

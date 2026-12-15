@@ -38,7 +38,7 @@ Before sending it:
 
 - `cargo test --workspace --features gfn-app/sim` passes.
 - Every text on screen is in **English and Spanish**, with `tr!` or `trf!`.
-- Changes to OpenNOW go in as a file in `patches/`, not in the submodule.
+- A change to `vendor/OpenNOW` is listed in [ARCHITECTURE.md](ARCHITECTURE.md#opennow).
 - If users will notice the change, it has a short line under `[Unreleased]` in
   [CHANGELOG.md](../CHANGELOG.md), in both languages.
 - It works with the remote alone: every control can be reached with the arrows.

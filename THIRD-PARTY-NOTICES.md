@@ -12,17 +12,16 @@ documentation, as credited in the source comments.
 
 ## OpenNOW — MIT
 
-`vendor/OpenNOW` is a submodule pointing at a fork of
-[OpenNOW](https://github.com/OpenCloudGaming/OpenNOW) with webOS support added
-(branch `webos`). Copyright (c) 2025 Zortos; licensed under the MIT licence in
-`vendor/OpenNOW/LICENSE`. Its own third-party notices are in `vendor/OpenNOW/THIRD_PARTY_NOTICES`.
+`vendor/OpenNOW` holds parts of [OpenNOW](https://github.com/OpenCloudGaming/OpenNOW), with the webOS
+support added in [duffpl/OpenNOW](https://github.com/duffpl/OpenNOW) and changes of GFNwebOS's own.
+Copyright (c) 2025 Zortos; licensed under the MIT licence in `vendor/OpenNOW/LICENSE`.
 
 The Opus decoder is built from the sources OpenNOW vendors
 (`vendor/OpenNOW/native/opennow-streamer/vendor/audiopus-sys`): audiopus-sys under the licence in its
 `LICENSE.md`, the Opus codec under its BSD licence in `opus/COPYING`.
 
 The app icon (`pkg/icon.png`) is scaled down from OpenNOW's logo
-(`vendor/OpenNOW/logo.png`), under the same MIT licence.
+(`logo.png` in its repository), under the same MIT licence.
 
 ## moonlight-tv (GPL-3.0) / ss4s (LGPL-3.0)
 

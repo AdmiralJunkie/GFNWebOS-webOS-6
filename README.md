@@ -210,7 +210,7 @@ The TV build runs on Linux or macOS with Rust nightly and the webosbrew NDK; a D
 everything ready is included, and the same UI runs as a **desktop simulator**.
 
 ```sh
-git clone --recursive https://github.com/Maurxp/GFNwebOS.git
+git clone https://github.com/Maurxp/GFNwebOS.git
 cd GFNwebOS
 scripts/build-ipk.sh        # → build/io.github.gfnwebos_<version>_arm.ipk
 ```

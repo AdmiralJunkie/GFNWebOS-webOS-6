@@ -81,7 +81,7 @@ causes.
 **A frame's size read as video.** GFN's 20-byte frame header ends with the frame's size, and sizes
 such as 256 look like the start of a NAL unit. The decoder got five bytes of the header, emptied
 itself and skipped everything up to the next keyframe ("Skip picture due to no IRAP decoded" in the
-firmware log). The header is now cut off by its length (`patches/opennow-frame-header.patch`).
+firmware log). The header is now cut off by its length (`opennow-streamer-transport/src/nvst.rs`).
 
 **A game changing between HDR and SDR**, as Cyberpunk 2077 does while it starts. With
 `adaptiveStreaming` in the Starfish load payload and `WEBRTC` contents, this TV freezes the picture
@@ -128,7 +128,7 @@ Other limits:
 
 The first try on the UM7400 showed no picture at all: the server's H.265 stream kept 15 reference
 frames, with which this TV's decoder stops. The app asks for 4
-(`patches/opennow-reference-frames.patch`).
+(`opennow-streamer-core/src/nvst_rtsp.rs`).
 
 ## Storage and updates
 

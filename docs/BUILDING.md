@@ -20,11 +20,8 @@
 | Program | What it is |
 | --- | --- |
 | `gfn-app` | The app: UI, input, playback |
-| `opennow-core` | OpenNOW's GeForce NOW core, built from the `vendor/OpenNOW` submodule |
+| `opennow-core` | OpenNOW's GeForce NOW core, built from [`vendor/OpenNOW`](../vendor/OpenNOW/README.md) |
 | `gfn-probe` | A developer tool that tests the TV's decoder without GeForce NOW |
-
-Before building, it applies the patches in `patches/` to the submodule with
-`scripts/apply-patches.sh` (see [ARCHITECTURE.md](ARCHITECTURE.md#opennow-and-the-patches)).
 
 The build stops if any binary contains ARMv6 barrier instructions, which crash on the TV. The
 compiler wrappers in `scripts/` keep them out, so this only trips when something bypasses them.
@@ -54,13 +51,10 @@ Linux (x86_64) and macOS both work as build hosts. On Windows, use WSL 2 with Ub
 ## Building the .ipk
 
 ```sh
-git clone --recursive https://github.com/Maurxp/GFNwebOS.git
+git clone https://github.com/Maurxp/GFNwebOS.git
 cd GFNwebOS
 scripts/build-ipk.sh
 ```
-
-If you cloned without `--recursive`, fetch the submodule first:
-`git submodule update --init --recursive`.
 
 The package's version is the one in `pkg/appinfo.json`; the app also shows the commit and its date
 in Settings.
@@ -130,13 +124,17 @@ The library and detail previews show box art and screenshots when they are found
 ```sh
 cargo test --workspace --features gfn-app/sim
 cargo test --manifest-path vendor/OpenNOW/native/opennow-core/Cargo.toml --target-dir target/opennow-core-host
+cargo test --manifest-path vendor/OpenNOW/native/opennow-streamer/Cargo.toml --target-dir target/opennow-streamer-host
 ```
+
+The first line is the app's own tests; the other two are the core's and the streaming engine's.
 
 ## Continuous integration
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs in the Docker image above.
 
-- **Every push to `main` and every pull request:** the app's tests and the core's tests.
+- **Every push to `main` and every pull request:** the tests of the app, the core and the streaming
+  engine.
 - **A `vX.Y.Z` tag:** also builds the `.ipk` and publishes a GitHub release with it, its SHA-256
   and that version's notes from [CHANGELOG.md](../CHANGELOG.md). See [RELEASING.md](RELEASING.md).
 - **The image** is published to the GitHub Container Registry, tagged by a hash of the Dockerfile.
