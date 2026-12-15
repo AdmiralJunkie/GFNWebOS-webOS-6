@@ -11,7 +11,7 @@ couch-friendly UI made for the remote and game controllers.
 [![CI](https://github.com/Maurxp/GFNwebOS/actions/workflows/ci.yml/badge.svg)](https://github.com/Maurxp/GFNwebOS/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/Maurxp/GFNwebOS?label=release)](https://github.com/Maurxp/GFNwebOS/releases/latest)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
-![Platform: LG webOS](https://img.shields.io/badge/platform-LG%20webOS%204%2B-a50034)
+![Platform: LG webOS 4.x](https://img.shields.io/badge/platform-LG%20webOS%204.x-a50034)
 ![Written in Rust](https://img.shields.io/badge/written%20in-Rust-b7410e)
 
 **English** · [Español](docs/README.es.md)
