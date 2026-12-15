@@ -1,6 +1,8 @@
-# Tests on every push to main and every pull request; a vX.Y.Z tag also builds the .ipk and
-# attaches it to a draft release. Everything runs in the toolchain image from docker/Dockerfile,
-# tagged by that file's hash so it is rebuilt only when the file changes.
+# Tests on every push to main and every pull request. A vX.Y.Z tag also builds the .ipk and
+# publishes it as a release, with that version's CHANGELOG.md section as its notes; the app on the TV
+# then offers it as an update. See docs/RELEASING.md.
+# Everything runs in the toolchain image from docker/Dockerfile, tagged by that file's hash so it is
+# rebuilt only when the file changes.
 name: CI
 
 on:
@@ -59,6 +61,7 @@ jobs:
             target
           key: test-${{ hashFiles('docker/Dockerfile', 'Cargo.lock') }}
           restore-keys: test-${{ hashFiles('docker/Dockerfile') }}-
+      - run: scripts/apply-patches.sh
       - run: cargo test --workspace --features gfn-app/sim
       - run: cargo test --manifest-path vendor/OpenNOW/native/opennow-core/Cargo.toml --target-dir target/opennow-core-host
 
@@ -82,24 +85,21 @@ jobs:
             target
           key: ipk-${{ hashFiles('docker/Dockerfile', 'Cargo.lock') }}
           restore-keys: ipk-${{ hashFiles('docker/Dockerfile') }}-
-      # The package version comes from appinfo.json; webOS wants exactly three numbers.
-      - name: Take the version from the tag
+      # The package version comes from appinfo.json (webOS wants exactly three numbers), and the
+      # tag must name the same one: scripts/bump-version.sh sets it before the tag is made.
+      - name: Check the tag against pkg/appinfo.json
         shell: bash
         run: |
           version="${GITHUB_REF_NAME#v}"
+          packaged="$(python3 -c 'import json; print(json.load(open("pkg/appinfo.json"))["version"])')"
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "tag $GITHUB_REF_NAME is not vX.Y.Z" >&2
             exit 1
           fi
-          python3 - "$version" <<'EOF'
-          import json, sys
-          path = "pkg/appinfo.json"
-          info = json.load(open(path))
-          info["version"] = sys.argv[1]
-          with open(path, "w") as f:
-              json.dump(info, f, indent=2)
-              f.write("\n")
-          EOF
+          if [[ "$version" != "$packaged" ]]; then
+            echo "tag $GITHUB_REF_NAME, but pkg/appinfo.json says $packaged: run scripts/bump-version.sh $version first" >&2
+            exit 1
+          fi
       - run: scripts/build-ipk.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -113,11 +113,28 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: ipk
-      # A draft: nothing is public until it is published by hand.
+          path: dist
+      # The notes are this version's section of CHANGELOG.md, which the TV shows as "What's changed".
+      - name: Release notes from CHANGELOG.md
+        run: |
+          awk -v v="${GITHUB_REF_NAME#v}" '
+            /^## / { if (on) exit; on = index($0, "[" v "]") > 0; next }
+            /^\[[^]]*\]: / { next }
+            on' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "CHANGELOG.md has no section for ${GITHUB_REF_NAME#v}" >&2
+            exit 1
+          fi
+          cat notes.md
+      # Published at once: the TV app looks for new releases and drafts are invisible to it.
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes ./*.ipk
+        run: |
+          cd dist
+          sha256sum ./*.ipk > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest --title "GFNwebOS $GITHUB_REF_NAME" --notes-file ../notes.md ./*.ipk SHA256SUMS
