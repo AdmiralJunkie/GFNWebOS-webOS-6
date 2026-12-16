@@ -56,19 +56,22 @@ GFNwebOS's own changes to them:
 | --- | --- |
 | Covers and screenshots kept on the TV stop at 64 MB, instead of 512 MB | `opennow-core/src/artwork_cache.rs` |
 | The catalog is asked for genres and descriptions in the interface's language (`es_419` for Spanish) | `opennow-core/src/gfn/catalog.rs`, `language.rs` |
-| No connection to NVIDIA's push notification service, which the app has no use for | `opennow-core/src/push_registry.rs` |
+| The services only a desktop app uses are gone: push notifications, the updater, Discord, telemetry and feedback, recordings, queue statistics, the supporters list and the release tools | `opennow-core/src/main.rs` |
 | A network failure while looking up the provider's servers is not remembered for 30 seconds, so trying again works as soon as the network is back | `opennow-core/src/server_vpc_cache.rs` |
 | The picture is found after GFN's frame header by the header's length, not by the first start code | `opennow-streamer-transport/src/nvst.rs` |
 | The server is told not to lower the resolution on its own (from BelkaDev) | `opennow-streamer-core/src/nvst_rtsp.rs` |
 | At most 4 reference frames are asked for, which the k5lp decoder needs | `opennow-streamer-core/src/nvst_rtsp.rs` |
+| A loss the error correction can't repair is noticed at the frame's last packet, and waits 12 ms instead of 52 for a retransmission once the server has shown it sends none | `opennow-streamer-transport/src/nvst.rs` |
 
 [TECHNICAL-NOTES.md](TECHNICAL-NOTES.md) explains the problems behind them.
 
 ## Package
 
 `pkg/appinfo.json` describes the webOS app (id `io.github.gfnwebos`, version, icon). `scripts/mkipk.py`
-packs it with the three programs, `pkg/icon.png` and the licence files into the `.ipk`. Fonts and
-interface icons (`assets/`) are built into `gfn-app`.
+packs it with `gfn-app`, `opennow-core`, the icons and the licence files into the `.ipk`. Fonts and
+interface icons (`assets/`) are built into `gfn-app`. The logo is in `assets/brand/`: `pkg/icon.png`
+(80 pixels) and `pkg/largeIcon.png` (256) are scaled down from `icon.png`, and the READMEs show
+`banner-dark.png` or `banner-light.png`, whichever suits GitHub's theme.
 
 ## Version and updates
 

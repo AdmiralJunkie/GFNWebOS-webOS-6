@@ -12,6 +12,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### English
+
+#### Changed
+- GFNwebOS has its own logo, sharp on the TV's home screen.
+- When packets are lost, the picture recovers sooner: the app no longer waits for copies the server doesn't send.
+- A smaller package, 8.6 MB instead of 10: parts of OpenNOW only a PC uses are gone.
+
+#### Fixed
+- Changing the order, the genre or the search leaves the library at the top, not halfway down.
+
+### Español
+
+#### Cambios
+- GFNwebOS tiene su propio logo, nítido en la pantalla de inicio de la TV.
+- Si se pierden paquetes, la imagen se recupera antes: la app ya no espera copias que el servidor no envía.
+- Un paquete más pequeño, 8,6 MB en vez de 10: se quitaron partes de OpenNOW que solo usa un PC.
+
+#### Correcciones
+- Al cambiar el orden, el género o la búsqueda, la biblioteca queda arriba, no a la mitad.
+
 ## [1.1.0] - 2026-12-15
 
 ### English
