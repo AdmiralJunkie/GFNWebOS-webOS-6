@@ -70,7 +70,9 @@ GFNwebOS's own changes to them:
 ## Package
 
 `pkg/appinfo.json` describes the webOS app (id `io.github.gfnwebos`, version, icon). `scripts/mkipk.py`
-packs it with `gfn-app`, `opennow-core`, the icons and the licence files into the `.ipk`. Fonts and
+packs it with `gfn-app`, `opennow-core`, the icons and the licence files into the `.ipk`, with every
+file dated 2010: the same inputs always give the same package, and webOS 5
+[refuses one dated 1970](TECHNICAL-NOTES.md#storage-and-updates). Fonts and
 interface icons (`assets/`) are built into `gfn-app`. The logo is in `assets/brand/`: `pkg/icon.png`
 (80 pixels) and `pkg/largeIcon.png` (256) are scaled down from `icon.png`, and the READMEs show
 `banner-dark.png` or `banner-light.png`, whichever suits GitHub's theme.

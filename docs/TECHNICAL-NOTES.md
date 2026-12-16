@@ -200,6 +200,15 @@ sooner than it seems.
   directly, but answers `/usr/bin/luna-send-pub`. LG ships that tool for Developer Mode, where
   `ares-install` uses it, and an app's sandbox has it too. No root is involved. The package waits in
   `/tmp`, which is memory, and the app removes it.
+- **`-5: ipk verified failed`.** Two people got this error from webOS Dev Manager on a phone, one of them
+  with 1.0.0.
+  The TV unpacks a package with GNU tar 1.17 before it installs it, and webOS 5 takes tar's warnings
+  for errors. Every file in ours was dated 1970, for the same inputs to always give the same bytes, and tar
+  warned of an "implausibly old time stamp". webOS 4.10 prints the same warning and installs it anyway.
+  [Other](https://github.com/Simon34545/lginputhook/issues/38)
+  [projects](https://github.com/danielthejoker18/FreeMyTvWebOS/issues/8) had the same error on webOS 5.3
+  and 5.6. Files are now dated 2010, which is also before the 2020 a TV goes back to when it loses its
+  clock: a date past the TV's gives the error too. It hasn't been tried on a webOS 5 TV of our own.
 - **Opening again.** The TV closes an app while it replaces it, so something else has to open the new
   one: a shell in a session of its own, which the TV leaves running. On the UM7400 the whole update
   takes about 11 seconds.

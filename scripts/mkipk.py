@@ -17,7 +17,11 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MTIME = 0
+# Any day after 1970 and before a TV's clock could stand: 2010-01-01. webOS 5 unpacks a package with
+# GNU tar 1.17 before it installs it and takes tar's warnings for errors ("-5: ipk verified failed"):
+# "implausibly old time stamp" for a time of 0, and "time stamp in the future" for one past the TV's
+# clock, which goes back to 2020 on a TV that has lost it.
+MTIME = 1262304000
 
 
 def tar_gz(entries):

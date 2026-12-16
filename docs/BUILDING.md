@@ -125,19 +125,21 @@ The library and detail previews show box art and screenshots when they are found
 ## Tests
 
 ```sh
+python3 scripts/test_mkipk.py
 cargo test --workspace --features gfn-app/sim
 cargo test --manifest-path vendor/OpenNOW/native/opennow-core/Cargo.toml --target-dir target/opennow-core-host
 cargo test --manifest-path vendor/OpenNOW/native/opennow-streamer/Cargo.toml --target-dir target/opennow-streamer-host
 ```
 
-The first line is the app's own tests; the other two are the core's and the streaming engine's.
+The first line checks the `.ipk`'s format, the second is the app's own tests, and the other two are the
+core's and the streaming engine's.
 
 ## Continuous integration
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs in the Docker image above.
 
-- **Every push to `main` and every pull request:** the tests of the app, the core and the streaming
-  engine.
+- **Every push to `main` and every pull request:** the tests of the package, the app, the core and the
+  streaming engine.
 - **A `vX.Y.Z` tag:** also builds the `.ipk` and publishes a GitHub release with it, its SHA-256
   and that version's notes from [CHANGELOG.md](../CHANGELOG.md). See [RELEASING.md](RELEASING.md).
 - **The image** is published to the GitHub Container Registry, tagged by a hash of the Dockerfile.
