@@ -56,6 +56,7 @@ GFNwebOS's own changes to them:
 | --- | --- |
 | Covers and screenshots kept on the TV stop at 64 MB, instead of 512 MB | `opennow-core/src/artwork_cache.rs` |
 | The catalog is asked for genres and descriptions in the interface's language (`es_419` for Spanish) | `opennow-core/src/gfn/catalog.rs`, `language.rs` |
+| A network failure while looking up the provider's servers is not remembered for 30 seconds, so trying again works as soon as the network is back | `opennow-core/src/server_vpc_cache.rs` |
 | The picture is found after GFN's frame header by the header's length, not by the first start code | `opennow-streamer-transport/src/nvst.rs` |
 | The server is told not to lower the resolution on its own (from BelkaDev) | `opennow-streamer-core/src/nvst_rtsp.rs` |
 | At most 4 reference frames are asked for, which the k5lp decoder needs | `opennow-streamer-core/src/nvst_rtsp.rs` |

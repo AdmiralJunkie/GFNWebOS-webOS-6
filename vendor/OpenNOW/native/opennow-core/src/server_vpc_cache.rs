@@ -59,7 +59,9 @@ impl ServerVpcCache {
         if result.as_ref().is_err_and(|error| {
             matches!(
                 error.code,
-                "http_unauthorized" | "rate_limited" | "cancelled" | "stale_account"
+                // gfn-webos: with a network failure kept, trying again could not work for
+                // FAILURE_BACKOFF after the network was back.
+                "http_unauthorized" | "rate_limited" | "cancelled" | "stale_account" | "network_error"
             )
         }) {
             return result;
@@ -251,6 +253,24 @@ mod tests {
                 .resolve("p", "a", "t", || Ok(Some("recovered".into())))
                 .unwrap(),
             "recovered"
+        );
+    }
+
+    #[test]
+    fn a_network_failure_is_forgotten_at_once() {
+        let cache = ServerVpcCache::default();
+        let down = || {
+            Err(ServiceError {
+                code: "network_error",
+                message: "offline".into(),
+            })
+        };
+        assert!(cache.resolve("p", "a", "t", down).is_err());
+        assert_eq!(
+            cache
+                .resolve("p", "a", "t", || Ok(Some("back".into())))
+                .unwrap(),
+            "back"
         );
     }
 
