@@ -172,7 +172,14 @@ impl Sdl {
         }
         Ok(Self(()))
     }
+
+    pub fn audio(&self) -> Audio {
+        Audio(())
+    }
 }
+
+/// Opens audio devices, from any thread. Once SDL has quit that only fails.
+pub struct Audio(());
 
 impl Drop for Sdl {
     fn drop(&mut self) {
@@ -765,7 +772,7 @@ unsafe impl Send for AudioOut {}
 unsafe impl Sync for AudioOut {}
 
 impl AudioOut {
-    pub fn open(_sdl: &Sdl, sample_rate: u32, channels: u8, period_samples: u16) -> Result<Self, String> {
+    pub fn open(_: &Audio, sample_rate: u32, channels: u8, period_samples: u16) -> Result<Self, String> {
         let desired = AudioSpec {
             freq: sample_rate as c_int,
             format: AUDIO_S16LSB,

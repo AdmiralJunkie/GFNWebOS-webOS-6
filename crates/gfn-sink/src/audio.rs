@@ -6,7 +6,7 @@ use std::thread::JoinHandle;
 use gfn_sdl::AudioOut;
 use opennow_streamer_platform_webos::{EncodedFrame, MediaCodec, MediaFeedback, PushOutcome};
 
-const SAMPLE_RATE: u32 = 48_000;
+pub const SAMPLE_RATE: u32 = 48_000;
 /// Ten 20 ms packets: the official client's adaptive ceiling (OpenNOW media.rs).
 const QUEUE_CAPACITY: usize = 10;
 /// Output backlog beyond which packets are skipped: cloud gaming trades a click for latency.
@@ -46,7 +46,7 @@ pub struct AudioPipeline {
 }
 
 impl AudioPipeline {
-    pub fn start(output: Arc<AudioOut>, feedback: Sender<MediaFeedback>) -> Self {
+    pub fn start(output: AudioOut, feedback: Sender<MediaFeedback>) -> Self {
         let shared = Arc::new(Shared { state: Mutex::default(), wake: Condvar::new(), feedback });
         let worker_shared = Arc::clone(&shared);
         let worker = std::thread::Builder::new()
@@ -103,7 +103,6 @@ fn run(shared: &Shared, output: &AudioOut) {
     let mut last_report = std::time::Instant::now();
     // The longest wait between packets since the last report.
     let (mut last_packet, mut max_gap) = (std::time::Instant::now(), std::time::Duration::ZERO);
-    output.clear();
     loop {
         let packet = {
             let mut state = shared.lock();

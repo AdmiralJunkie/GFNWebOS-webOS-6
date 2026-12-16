@@ -30,7 +30,7 @@ use opennow_streamer_platform_webos::{
 };
 use opennow_streamer_protocol::{CodecCapability, VideoBackendCapability};
 
-pub use gfn_sdl::AudioOut;
+use gfn_sdl::{Audio, AudioOut};
 pub use video::{VideoStats, VideoStatsWindow};
 pub use opennow_streamer_platform_webos::{MediaRuntime, MediaStreamConfig, MediaVideoCodec, create_runtime};
 
@@ -105,19 +105,19 @@ pub struct SinkBackend {
     /// Codecs whose 10-bit 4:2:0 HDR10 the decoder and display can show.
     hdr_codecs: Vec<MediaVideoCodec>,
     decoder: Arc<DecoderFactory>,
-    audio: Option<Arc<AudioOut>>,
+    audio: Audio,
     stats: Arc<VideoStats>,
 }
 
 impl SinkBackend {
     /// `name` is what the engine reports as the playback backend; `codecs` what the decoder can
-    /// reproduce exactly at 8-bit 4:2:0 SDR. `audio` is `None` when there is no output device.
+    /// reproduce exactly at 8-bit 4:2:0 SDR.
     pub fn new(
         name: &'static str,
         platform: &'static str,
         codecs: Vec<MediaVideoCodec>,
         decoder: Arc<DecoderFactory>,
-        audio: Option<Arc<AudioOut>>,
+        audio: Audio,
     ) -> Self {
         Self { name, platform, codecs, hdr_codecs: Vec::new(), decoder, audio, stats: Arc::default() }
     }
@@ -184,14 +184,14 @@ impl MediaBackend for SinkBackend {
             feedback.clone(),
             Arc::clone(&self.stats),
         )?;
-        let audio = match &self.audio {
-            Some(output) => Some(audio::AudioPipeline::start(Arc::clone(output), feedback)),
-            None => {
-                let _ = feedback.send(MediaFeedback::AudioUnavailable {
-                    backend: self.name,
-                    reason: "no audio output device".into(),
-                    rejected: 0,
-                });
+        // Opened with each stream, not with the app. The TV mutes an app's sound when its window goes
+        // out of sight, as it does for a moment when the app is opened again soon after it was
+        // closed, and a device opened just before that stayed mute until the app was reopened.
+        let audio = match AudioOut::open(&self.audio, audio::SAMPLE_RATE, 2, 480) {
+            Ok(output) => Some(audio::AudioPipeline::start(output, feedback)),
+            Err(reason) => {
+                eprintln!("audio output unavailable: {reason}");
+                let _ = feedback.send(MediaFeedback::AudioUnavailable { backend: self.name, reason, rejected: 0 });
                 None
             }
         };

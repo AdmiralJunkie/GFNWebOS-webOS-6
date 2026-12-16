@@ -40,8 +40,8 @@ use std::sync::mpsc::{SendError, Sender, channel};
 
 use gfn_input::evdev::PadEvent;
 use gfn_input::{InputCapture, Pointer};
-use gfn_sdl::{GameController, InputEvent, SystemCursors};
-use gfn_sink::{AudioOut, SinkBackend, create_runtime};
+use gfn_sdl::{Audio, GameController, InputEvent, SystemCursors};
+use gfn_sink::{SinkBackend, create_runtime};
 
 pub const TV: bool = cfg!(all(target_os = "linux", target_arch = "arm"));
 
@@ -230,14 +230,7 @@ fn run(args: &[String]) -> Result<(), String> {
         eprintln!("cursor sleep time not taken: {}", gfn_sdl::error());
     }
     let controller_use = screensaver::start(TV, app_id());
-    let audio = match AudioOut::open(&sdl, 48_000, 2, 480) {
-        Ok(audio) => Some(Arc::new(audio)),
-        Err(error) => {
-            eprintln!("audio output unavailable: {error}");
-            None
-        }
-    };
-    let (backend, frames) = backend(audio);
+    let (backend, frames) = backend(sdl.audio());
     let runtime = create_runtime(Arc::new(backend));
     let mut input = InputCapture::new(runtime.captured_input(), runtime.remote_cursor(), TV);
     let mut controllers: Vec<GameController> = Vec::new();
@@ -432,21 +425,21 @@ fn upload_next_frame(_: &Frames, _: &mut gfn_sdl::Window) -> bool {
 }
 
 #[cfg(all(feature = "sim", target_os = "macos"))]
-fn backend(audio: Option<Arc<AudioOut>>) -> (SinkBackend, Option<Frames>) {
+fn backend(audio: Audio) -> (SinkBackend, Option<Frames>) {
     let slot = Arc::new(gfn_sink::sim::FrameSlot::default());
     let decoder = gfn_sink::vt::decoder_factory(Arc::clone(&slot));
     (SinkBackend::new("sim-videotoolbox", "macos", gfn_sink::vt::hardware_codecs(), decoder, audio), Some(slot))
 }
 
 #[cfg(all(feature = "sim", not(target_os = "macos")))]
-fn backend(audio: Option<Arc<AudioOut>>) -> (SinkBackend, Option<Frames>) {
+fn backend(audio: Audio) -> (SinkBackend, Option<Frames>) {
     let slot = Arc::new(gfn_sink::sim::FrameSlot::default());
     let decoder = gfn_sink::sim::decoder_factory(Arc::clone(&slot));
     (SinkBackend::new("sim-openh264", "desktop", vec![gfn_sink::MediaVideoCodec::H264], decoder, audio), Some(slot))
 }
 
 #[cfg(all(not(feature = "sim"), target_os = "linux", target_arch = "arm"))]
-fn backend(audio: Option<Arc<AudioOut>>) -> (SinkBackend, Option<Frames>) {
+fn backend(audio: Audio) -> (SinkBackend, Option<Frames>) {
     let starfish = gfn_sink::starfish::decoder_factory(app_id(), gfn_starfish::Rect::FULL_HD);
     let app = app_id();
     // NDL is an experiment; if it will not open, the stream still plays through Starfish.
@@ -469,6 +462,6 @@ fn backend(audio: Option<Arc<AudioOut>>) -> (SinkBackend, Option<Frames>) {
 }
 
 #[cfg(all(not(feature = "sim"), not(all(target_os = "linux", target_arch = "arm"))))]
-fn backend(_: Option<Arc<AudioOut>>) -> (SinkBackend, Option<Frames>) {
+fn backend(_: Audio) -> (SinkBackend, Option<Frames>) {
     compile_error!("off the TV, build gfn-app with --features sim");
 }
