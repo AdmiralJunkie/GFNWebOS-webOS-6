@@ -1253,10 +1253,6 @@ impl GfnService {
         json!({"ok":true,"catalogEntries":catalog_entries,"providerEntries":provider_entries})
     }
 
-    pub fn device_id(&self) -> &str {
-        &self.device_id
-    }
-
     pub fn with_region_provider<T>(
         &self,
         provider: &str,
@@ -2498,32 +2494,6 @@ impl GfnService {
 
     pub(crate) fn auth_generation(&self) -> u64 {
         self.state.lock().expect("GFN state poisoned").generation
-    }
-
-    pub(crate) fn push_scope(&self) -> Option<opennow_core::push::PushScope> {
-        let state = self.state.lock().expect("GFN state poisoned");
-        let session = state.session.as_ref()?;
-        Some(opennow_core::push::PushScope {
-            user_id: session.user.user_id.clone(),
-            provider_id: session.provider.idp_id.clone(),
-            generation: state.generation,
-        })
-    }
-
-    pub(crate) fn push_token_for_scope(
-        &self,
-        expected: &opennow_core::push::PushScope,
-    ) -> Option<String> {
-        let (session, generation) = self
-            .authenticated_snapshot(TokenPurpose::ServiceId, false)
-            .ok()?;
-        if session.user.user_id != expected.user_id
-            || session.provider.idp_id != expected.provider_id
-            || generation != expected.generation
-        {
-            return None;
-        }
-        Some(session.tokens.service_token().to_owned())
     }
 
     fn vpc_id(

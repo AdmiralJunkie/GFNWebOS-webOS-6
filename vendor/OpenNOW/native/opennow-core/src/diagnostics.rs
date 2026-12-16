@@ -153,9 +153,9 @@ fn graphics_adapter_evidence(capabilities: &Value) -> Option<Vec<Value>> {
 }
 
 pub fn runtime_failure_reason(value: &str) -> String {
-    static SENSITIVE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static SENSITIVE: std::sync::OnceLock<regex_lite::Regex> = std::sync::OnceLock::new();
     let pattern = SENSITIVE.get_or_init(|| {
-        regex::Regex::new(r#"(?i)(?:https?://|wss://|/home/|/users/|[a-z]:\\+users\\+)\S+|\bbearer\s+[^\s,;]+|\b[a-z_]*(?:token|authorization|password|secret)[a-z_]*\s*[\"']?\s*[:=]?\s*[\"']?\s*(?:bearer\s+)?[^\s,;]+"#).unwrap()
+        regex_lite::Regex::new(r#"(?i)(?:https?://|wss://|/home/|/users/|[a-z]:\\+users\\+)\S+|\bbearer\s+[^\s,;]+|\b[a-z_]*(?:token|authorization|password|secret)[a-z_]*\s*[\"']?\s*[:=]?\s*[\"']?\s*(?:bearer\s+)?[^\s,;]+"#).unwrap()
     });
     let bounded: String = value
         .chars()
@@ -336,10 +336,6 @@ impl DiagnosticsService {
         })
     }
 
-    pub fn export(&self) -> io::Result<Value> {
-        self.export_with_runtime(None)
-    }
-
     pub fn export_with_runtime(&self, runtime: Option<&Value>) -> io::Result<Value> {
         fs::create_dir_all(&self.directory)?;
         let path = self
@@ -396,32 +392,6 @@ impl DiagnosticsService {
         }))
     }
 
-    pub fn export_acceptance(&self, manifest: &Value) -> io::Result<Value> {
-        if manifest["schemaVersion"].as_u64() != Some(1)
-            || manifest["kind"].as_str() != Some("opennow.live-acceptance")
-            || !acceptance_value_is_safe(manifest)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Acceptance manifest is invalid or contains sensitive values",
-            ));
-        }
-        fs::create_dir_all(&self.directory)?;
-        let path = self
-            .directory
-            .join(format!("opennow-live-acceptance-{}.json", now_ms()));
-        let temporary = path.with_extension("json.tmp");
-        let mut bytes = serde_json::to_vec_pretty(manifest).map_err(io::Error::other)?;
-        bytes.push(b'\n');
-        fs::write(&temporary, &bytes)?;
-        fs::rename(&temporary, &path)?;
-        Ok(json!({
-            "path": path.to_string_lossy(),
-            "sizeBytes": bytes.len(),
-            "redacted": true,
-            "schemaVersion": 1
-        }))
-    }
 }
 
 fn now_ms() -> u128 {
@@ -474,41 +444,6 @@ fn format_entry(entry: &Entry) -> String {
         "{} [{}] {}: {}\n",
         entry.at_ms, entry.area, entry.event, entry.detail
     )
-}
-
-fn acceptance_value_is_safe(value: &Value) -> bool {
-    match value {
-        Value::Object(values) => values.iter().all(|(key, value)| {
-            let key = key.to_ascii_lowercase();
-            ![
-                "token",
-                "authorization",
-                "password",
-                "secret",
-                "sessionid",
-                "processid",
-                "executable",
-                "filepath",
-                "url",
-            ]
-            .iter()
-            .any(|needle| key.contains(needle))
-                && acceptance_value_is_safe(value)
-        }),
-        Value::Array(values) => values.iter().all(acceptance_value_is_safe),
-        Value::String(value) => {
-            let lower = value.to_ascii_lowercase();
-            !value.contains('@')
-                && !lower.starts_with("http://")
-                && !lower.starts_with("https://")
-                && !lower.starts_with("wss://")
-                && !lower.starts_with("/home/")
-                && !lower.starts_with("/users/")
-                && !lower.starts_with("c:\\users\\")
-                && !lower.contains("c:\\\\users\\\\")
-        }
-        _ => true,
-    }
 }
 
 fn native_log_tail(path: &Path) -> io::Result<String> {
@@ -669,7 +604,7 @@ mod tests {
         .unwrap();
         let tail = native_log_tail(&path).unwrap();
         assert!(tail.len() < 262_144);
-        let exported = service.export().unwrap();
+        let exported = service.export_with_runtime(None).unwrap();
         let text = fs::read_to_string(exported["path"].as_str().unwrap()).unwrap();
         assert!(text.contains("Native media: native-streamer.log"));
         assert!(text.contains("decoder initialization failed"));
@@ -687,7 +622,7 @@ mod tests {
             "failure",
             "token=abc user@example.com https://example.com /home/alice/file",
         );
-        let exported = service.export().unwrap();
+        let exported = service.export_with_runtime(None).unwrap();
         let text = fs::read_to_string(exported["path"].as_str().unwrap()).unwrap();
         assert!(!text.contains("abc"));
         assert!(!text.contains("user@example.com"));
@@ -953,40 +888,4 @@ mod tests {
         let _ = fs::remove_dir_all(directory);
     }
 
-    #[test]
-    fn live_acceptance_export_is_atomic_machine_readable_and_secret_free() {
-        let directory = env::temp_dir().join(format!("opennow-live-acceptance-{}", now_ms()));
-        let service = DiagnosticsService::new(&directory).unwrap();
-        let manifest = json!({
-            "schemaVersion":1,
-            "kind":"opennow.live-acceptance",
-            "platform":{"os":"linux","cpuArchitecture":"x86_64","windowSystem":"wayland"},
-            "stream":{"status":"streaming","firstFrameLatencyMs":1420},
-            "media":{"complete":true}
-        });
-        let exported = service.export_acceptance(&manifest).unwrap();
-        let bytes = fs::read(exported["path"].as_str().unwrap()).unwrap();
-        let parsed: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(parsed, manifest);
-        assert_eq!(exported["redacted"], true);
-        assert!(
-            service
-                .export_acceptance(&json!({
-                    "schemaVersion":1,
-                    "kind":"opennow.live-acceptance",
-                    "sessionId":"secret-session"
-                }))
-                .is_err()
-        );
-        assert!(
-            service
-                .export_acceptance(&json!({
-                    "schemaVersion":1,
-                    "kind":"opennow.live-acceptance",
-                    "message":"/home/alice/private"
-                }))
-                .is_err()
-        );
-        let _ = fs::remove_dir_all(directory);
-    }
 }

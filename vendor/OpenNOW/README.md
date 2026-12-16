@@ -3,7 +3,8 @@
 This folder holds the parts of [OpenNOW](https://github.com/OpenCloudGaming/OpenNOW) that GFNwebOS is
 built on, by Zortos and contributors, under the MIT licence in [LICENSE](LICENSE):
 
-- `native/opennow-core`: sign-in, the library, sessions and the queue;
+- `native/opennow-core`: sign-in, the library, sessions and the queue, without the services only a
+  desktop app uses;
 - `native/opennow-streamer`: the streaming engine (transport, audio and input), without the desktop
   platforms, and the Opus sources it ships in `vendor/audiopus-sys`.
 

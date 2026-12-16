@@ -232,11 +232,6 @@ enum WorkerCommand {
     InputPaused(bool),
     Control(String),
     Surface(Value),
-    Recording {
-        enabled: bool,
-        output_path: Option<PathBuf>,
-        reply: mpsc::SyncSender<Result<Value, StreamerError>>,
-    },
 }
 
 pub struct StreamerService {
@@ -863,62 +858,6 @@ impl StreamerService {
         Ok(json!({"applied":true,"streamerRunning":true}))
     }
 
-    pub fn recording(&self, params: &Value, enabled: bool) -> Result<Value, StreamerError> {
-        self.reap_finished();
-        let output_path = if enabled {
-            let path = PathBuf::from(
-                params["outputPath"]
-                    .as_str()
-                    .filter(|value| !value.is_empty())
-                    .ok_or_else(|| invalid("Native recording requires an outputPath"))?,
-            );
-            if !path.is_absolute()
-                || path.extension().and_then(|value| value.to_str()) != Some("mkv")
-            {
-                return Err(invalid(
-                    "Native recording requires an absolute .mkv outputPath",
-                ));
-            }
-            Some(path)
-        } else {
-            None
-        };
-        let (reply, response) = mpsc::sync_channel(1);
-        {
-            let worker = self.worker.lock().expect("streamer worker poisoned");
-            let Some(worker) = worker.as_ref() else {
-                return Err(StreamerError {
-                    code: "streamer_not_running",
-                    message: "Native streamer is not running".to_owned(),
-                });
-            };
-            worker
-                .control
-                .send(WorkerCommand::Recording {
-                    enabled,
-                    output_path,
-                    reply,
-                })
-                .map_err(|_| StreamerError {
-                    code: "streamer_control_failed",
-                    message: "Native streamer control channel is closed".to_owned(),
-                })?;
-        }
-        let result = response
-            .recv_timeout(Duration::from_secs(15))
-            .map_err(|_| StreamerError {
-                code: "streamer_timeout",
-                message: "Native streamer timed out finalizing the recording".to_owned(),
-            })??;
-        let mut snapshot = self.state.lock().expect("streamer state poisoned");
-        if enabled {
-            snapshot.recording_start_count = snapshot.recording_start_count.saturating_add(1);
-        } else {
-            snapshot.recording_stop_count = snapshot.recording_stop_count.saturating_add(1);
-        }
-        Ok(result)
-    }
-
     fn reap_finished(&self) {
         let finished = self
             .worker
@@ -1447,15 +1386,6 @@ fn run_owned_nvst_child(
                     write_child(stdin, &json!({"id":"runtime-control","type":command_type}))?;
                 }
                 WorkerCommand::Surface(surface) => write_surface(stdin, &surface)?,
-                WorkerCommand::Recording {
-                    enabled,
-                    output_path,
-                    reply,
-                } => {
-                    let result =
-                        execute_recording(stdin, child_rx, state, enabled, output_path.as_deref());
-                    let _ = reply.send(result);
-                }
             }
         }
         if let Some(status) = child
@@ -1843,41 +1773,6 @@ fn write_surface(stdin: &mut ChildStdin, surface: &Value) -> Result<(), Streamer
     )
 }
 
-fn execute_recording(
-    stdin: &mut ChildStdin,
-    child_rx: &Receiver<Value>,
-    state: &Arc<Mutex<Snapshot>>,
-    enabled: bool,
-    output_path: Option<&Path>,
-) -> Result<Value, StreamerError> {
-    const ID: &str = "recording-control";
-    write_child(
-        stdin,
-        &json!({
-            "id":ID,
-            "type":if enabled { "recording-start" } else { "recording-stop" },
-            "outputPath":output_path.map(|path| path.to_string_lossy().into_owned()),
-        }),
-    )?;
-    let response = wait_for_child(child_rx, ID, Duration::from_secs(12), state)?;
-    if response["type"] == "error" {
-        return Err(StreamerError {
-            code: "recording_failed",
-            message: response["message"]
-                .as_str()
-                .unwrap_or("Native recording failed")
-                .to_owned(),
-        });
-    }
-    Ok(json!({
-        "enabled":enabled,
-        "path":response["path"],
-        "videoPackets":response["videoPackets"],
-        "audioPackets":response["audioPackets"],
-        "streamerRunning":true,
-    }))
-}
-
 fn spawn_stdout_reader(
     stdout: impl std::io::Read + Send + 'static,
     messages: Sender<Value>,
@@ -2049,7 +1944,7 @@ fn elapsed_millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-fn unix_time_millis() -> u128 {
+pub fn unix_time_millis() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
