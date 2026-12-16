@@ -153,14 +153,18 @@ with sample data. Game names and artwork belong to their owners, see the
 ## Supported TVs
 
 GFNwebOS is built for **LG TVs with webOS 4.x** (2018–2019 models), installed in Developer Mode or on
-a rooted TV. Newer webOS versions change how the media pipeline hands out decoders and haven't been
-tried yet.
+a rooted TV. That is the only version it is made for and tested on.
+
+**On webOS 5 and newer, compatibility is unknown.** The app may install and still not open, or not
+play, because those versions change how the media pipeline hands out decoders. If you try it, a
+[report](https://github.com/Maurxp/GFNwebOS/issues) with your TV's model and webOS version helps.
 
 | TV | Board | webOS | Status |
 | --- | --- | --- | --- |
 | LG 65UM7400PDA (2019) | k5lp (Realtek) | 4.10.2 | ✅ Main test TV: sign-in, library, streaming in SDR and HDR, controllers, Wi-Fi |
 | LG OLED55C9PLA (2019) | O18 | 4.5 | ✅ Tested by the upstream project, see [technical notes](docs/TECHNICAL-NOTES.md#tested-hardware) |
-| Other models | | | ❔ Untested; reports are welcome |
+| Other models | | 4.x | ❔ Should work; reports are welcome |
+| Any model | | 5 or newer | ❔ Unknown |
 
 > [!NOTE]
 > 2019 TVs with a **Realtek board (k5lp, k3lp)**, such as the UM7400 series, need a **rooted TV** with
@@ -175,7 +179,8 @@ tried yet.
    its SHA-256 in `SHA256SUMS`.
 2. **Put the TV in Developer Mode**, or use a rooted TV. webosbrew's
    [Developer Mode guide](https://www.webosbrew.org/devmode/) explains it step by step.
-3. **Install the `.ipk`**, with either:
+3. **Install the `.ipk`**, with any of these:
+   - [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop), for PC and Android;
    - LG's webOS CLI: `ares-install io.github.gfnwebos_<version>_arm.ipk`;
    - or this repository's script, over the TV's developer ssh:
 
@@ -187,6 +192,10 @@ tried yet.
      [docs/BUILDING.md](docs/BUILDING.md#installing-on-a-tv) shows how to get the TV's ssh key.
 
 The app appears in the launcher as **GFN webOS**.
+
+> [!IMPORTANT]
+> **`-5: ipk verified failed`** while installing: use version **1.2.1 or newer**. TVs with webOS 5 refuse
+> the packages of earlier versions. If it still happens, check that the TV's date and time are right.
 
 > [!TIP]
 > In Developer Mode the session expires unless you extend it in LG's Developer Mode app, and apps

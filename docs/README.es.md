@@ -153,14 +153,18 @@ con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus du
 ## Televisores compatibles
 
 GFNwebOS está hecho para **televisores LG con webOS 4.x** (modelos 2018–2019), instalado en modo
-desarrollador o en una TV con root. Las versiones más nuevas de webOS cambian cómo se asignan los
-decodificadores y aún no se han probado.
+desarrollador o en una TV con root. Es la única versión para la que está hecho y en la que se prueba.
+
+**En webOS 5 y versiones más nuevas, la compatibilidad es desconocida.** La app puede instalarse y aun
+así no abrir, o no reproducir, porque esas versiones cambian cómo se asignan los decodificadores. Si la
+pruebas, ayuda un [reporte](https://github.com/Maurxp/GFNwebOS/issues) con el modelo y la versión de webOS.
 
 | Televisor | Placa | webOS | Estado |
 | --- | --- | --- | --- |
 | LG 65UM7400PDA (2019) | k5lp (Realtek) | 4.10.2 | ✅ TV de pruebas principal: inicio de sesión, biblioteca, streaming SDR y HDR, mandos, Wi-Fi |
 | LG OLED55C9PLA (2019) | O18 | 4.5 | ✅ Probado por el proyecto original, ver [notas técnicas](TECHNICAL-NOTES.md#tested-hardware) |
-| Otros modelos | | | ❔ Sin probar; se agradecen reportes |
+| Otros modelos | | 4.x | ❔ Debería funcionar; se agradecen reportes |
+| Cualquier modelo | | 5 o más nuevo | ❔ Desconocido |
 
 > [!NOTE]
 > Los televisores 2019 con **placa Realtek (k5lp, k3lp)**, como la serie UM7400, necesitan **root** y el
@@ -175,7 +179,8 @@ decodificadores y aún no se han probado.
    SHA-256 en `SHA256SUMS`.
 2. **Activa el modo desarrollador** de la TV, o usa una TV con root. La
    [guía de webosbrew](https://www.webosbrew.org/devmode/) lo explica paso a paso.
-3. **Instala el `.ipk`** con:
+3. **Instala el `.ipk`** con cualquiera de estos:
+   - [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop), para PC y Android;
    - la CLI de webOS de LG: `ares-install io.github.gfnwebos_<versión>_arm.ipk`;
    - o el script de este repositorio, por el ssh de desarrollador de la TV:
 
@@ -187,6 +192,10 @@ decodificadores y aún no se han probado.
      [docs/BUILDING.md](BUILDING.md#installing-on-a-tv) explica cómo obtener la llave ssh de la TV.
 
 La app aparece en el lanzador como **GFN webOS**.
+
+> [!IMPORTANT]
+> **`-5: ipk verified failed`** al instalar: usa la versión **1.2.1 o una más nueva**. Las TV con webOS 5
+> rechazan los paquetes de las anteriores. Si sigue pasando, revisa que la fecha y la hora de la TV estén bien.
 
 > [!TIP]
 > En modo desarrollador la sesión vence si no la extiendes en la app Developer Mode de LG, y las apps
