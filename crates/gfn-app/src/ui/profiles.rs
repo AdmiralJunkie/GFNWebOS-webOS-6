@@ -53,11 +53,11 @@ fn initial(name: &str) -> String {
     name.chars().find(|c| c.is_alphanumeric()).map_or_else(|| "?".to_owned(), |c| c.to_uppercase().collect())
 }
 
-/// An e-mail address on two lines, the name and then "@domain", when it does not fit on one.
-fn name_lines(name: &str, fits: impl Fn(&str) -> bool) -> (String, Option<String>) {
+/// An e-mail address on two lines, the name and then "@domain", so that every account looks alike.
+fn name_lines(name: &str) -> (&str, Option<&str>) {
     match name.find('@') {
-        Some(at) if at > 0 && !fits(name) => (name[..at].to_owned(), Some(name[at..].to_owned())),
-        _ => (name.to_owned(), None),
+        Some(at) if at > 0 => (&name[..at], Some(&name[at..])),
+        _ => (name, None),
     }
 }
 
@@ -202,12 +202,12 @@ impl App {
             let cx = avatar.x + avatar.w / 2.0;
             let mut y = avatar.y + avatar.h + 28.0;
             let width = column - 24.0;
-            let (name, domain) = name_lines(&tile.name, |text| p.text_width(text, 26.0, true) <= width);
-            let name = p.fit(&name, 26.0, true, width);
+            let (name, domain) = name_lines(&tile.name);
+            let name = p.fit(name, 26.0, true, width);
             p.text(window, &name, cx, y, 26.0, if focused { TEXT } else { [196, 199, 206, 255] }, true, Align::Center);
             y += 38.0;
             if let Some(domain) = domain {
-                p.text(window, &p.fit(&domain, 24.0, false, width), cx, y, 24.0, if focused { TEXT } else { [196, 199, 206, 255] }, false, Align::Center);
+                p.text(window, &p.fit(domain, 24.0, false, width), cx, y, 24.0, if focused { TEXT } else { [196, 199, 206, 255] }, false, Align::Center);
                 y += 38.0;
             }
             if !tile.provider.is_empty() {
@@ -243,10 +243,9 @@ mod tests {
     }
 
     #[test]
-    fn a_long_address_breaks_before_the_at_sign() {
-        let long = |text: &str| text.len() <= 12;
-        assert_eq!(name_lines("ana@ex.co", long), ("ana@ex.co".to_owned(), None));
-        assert_eq!(name_lines("juan.perdomo@gmail.com", long), ("juan.perdomo".to_owned(), Some("@gmail.com".to_owned())));
-        assert_eq!(name_lines("Player Two of Many", long), ("Player Two of Many".to_owned(), None));
+    fn an_address_breaks_before_the_at_sign() {
+        assert_eq!(name_lines("ana@example.com"), ("ana", Some("@example.com")));
+        assert_eq!(name_lines("Player Two of Many"), ("Player Two of Many", None));
+        assert_eq!(name_lines("@player"), ("@player", None));
     }
 }
