@@ -148,7 +148,6 @@ impl Library {
     pub(super) fn set_games(&mut self, games: Vec<Game>) {
         self.games = games;
         self.detail = None;
-        self.view.clear();
         self.refresh();
     }
 
@@ -158,7 +157,7 @@ impl Library {
         self.query.clear();
         self.genre = None;
         self.genre_menu = None;
-        (self.focus, self.selected, self.scroll) = (Focus::Grid, 0, 0.0);
+        self.focus = Focus::Grid;
         self.set_games(Vec::new());
     }
 
@@ -176,11 +175,11 @@ impl Library {
         self.refresh();
     }
 
-    /// Rebuilds the view, keeping the selected game selected if it is still in it.
+    /// Rebuilds the view and shows it from its first game. Following the selected game to its new
+    /// place would leave the list halfway down after every change of order or genre.
     fn refresh(&mut self) {
-        let current = self.view.get(self.selected).copied();
         self.view = view(&self.games, &self.query, self.genre.as_deref(), self.sort);
-        self.selected = current.and_then(|game| self.view.iter().position(|&i| i == game)).unwrap_or(0);
+        (self.selected, self.scroll) = (0, 0.0);
         if self.view.is_empty() && self.focus == Focus::Grid {
             self.focus = Focus::Toolbar(0);
         }
@@ -897,14 +896,28 @@ mod tests {
     }
 
     #[test]
-    fn the_selected_game_stays_selected_while_the_view_changes() {
-        let mut library = library(vec![game("Portal 2", &[]), game("Half-Life 2", &[]), game("Portal", &[])]);
-        library.selected = 2;
-        library.type_text("portal");
-        assert_eq!(library.view, [0, 2]);
-        assert_eq!(library.play(), Some(2));
-        library.type_text(" 2");
-        assert_eq!(library.play(), Some(0));
+    fn a_change_of_order_genre_or_search_starts_at_the_top() {
+        let games: Vec<Game> = (0..40).map(|i| game(&format!("Game {:02}", 39 - i), &["RPG"])).collect();
+        let moved = |library: &mut Library| (library.selected, library.scroll) = (25, 900.0);
+        let mut library = library(games);
+        moved(&mut library);
+        library.focus = Focus::Toolbar(2);
+        library.nav(Nav::Select);
+        assert_eq!((library.selected, library.scroll, library.focus), (0, 0.0, Focus::Toolbar(2)));
+        assert_eq!(library.view[0], 39);
+        moved(&mut library);
+        library.focus = Focus::Toolbar(1);
+        library.nav(Nav::Select);
+        library.nav(Nav::Down);
+        library.nav(Nav::Select);
+        assert_eq!((library.genre.as_deref(), library.selected, library.scroll), (Some("RPG"), 0, 0.0));
+        moved(&mut library);
+        library.type_text("game");
+        assert_eq!((library.selected, library.scroll), (0, 0.0));
+        moved(&mut library);
+        library.focus = Focus::Toolbar(0);
+        library.nav(Nav::Back);
+        assert_eq!((library.query.as_str(), library.selected, library.scroll), ("", 0, 0.0));
     }
 
     #[test]
@@ -921,7 +934,7 @@ mod tests {
         assert_eq!(library.view.len(), 8);
         assert_eq!(library.nav(Nav::Back), Outcome::Exit);
         library.nav(Nav::Down);
-        assert_eq!(library.nav(Nav::Select), Outcome::Details(1));
+        assert_eq!(library.nav(Nav::Select), Outcome::Details(0));
     }
 
     #[test]
