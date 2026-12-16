@@ -114,7 +114,8 @@ with sample data. Game names and artwork belong to their owners, see the
 - Hardware decoding through **Starfish**: H.264, H.265, AV1 (on TVs that list it) and **HDR10**.
   The optional NDL player plays H.264 and falls back to Starfish.
 - Low-latency tuning: `WEBRTC` contents, arrival-time timestamps on an even frame grid, a small
-  source buffer, and Wi-Fi Direct scanning paused during a stream.
+  source buffer, Wi-Fi Direct scanning paused during a stream, and the video decrypted by the TV
+  processor's own AES instructions.
 - Settings for resolution (720p to 4K), 30/60/120 fps, bitrate (10 to 75 Mbps), codec, HDR, video
   player, server region (per provider) and Steam in Big Picture or desktop mode.
 - HDR is requested only for games that have it, and the stream keeps the resolution you chose.
@@ -122,13 +123,15 @@ with sample data. Game names and artwork belong to their owners, see the
 - A stats overlay (Red key): resolution, server, fps, bitrate, ping, jitter, packet loss, decode time
   and display lag.
 - Robust playback: the decoder is reopened after another app took the screen, when a game changes
-  resolution or from HDR to SDR, and when frames stop arriving.
+  resolution or from HDR to SDR, and when frames stop arriving. Short packet losses are repaired
+  without a pause.
 
 ### Input
 - **Bluetooth controllers** paired from the app's Controllers screen (some LG TVs, such as the C9,
   won't pair a game controller from their own menu). Tested with a DualSense.
-- **Mouse mode**: hold Start, or pick "Use as a mouse" in the in-game menu. The stick or the remote's
-  arrows move the pointer, A clicks, B right-clicks, the right stick scrolls.
+- **In-game menu**: Back on the remote, or the PS/Xbox button on the controller.
+- **Mouse mode**: pick "Use as a mouse" in the in-game menu. The stick or the remote's arrows
+  move the pointer, A clicks, B right-clicks, the right stick scrolls.
 - The **Magic Remote** as a mouse, scaled to the stream's resolution; the pointer hides when idle.
 - **Colour keys**: Red for stats, Green for the on-screen keyboard (or Play in the library), Blue for
   right-click.

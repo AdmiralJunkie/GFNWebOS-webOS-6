@@ -15,21 +15,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### English
 
 #### Changed
+- About 8 ms less lag, and half the processor use while playing: the TV's own hardware now decrypts the video.
+- Short losses on the Wi-Fi are repaired without a pause, for about 10% more data. Longer ones recover sooner.
 - GFNwebOS has its own logo, sharp on the TV's home screen.
-- When packets are lost, the picture recovers sooner: the app no longer waits for copies the server doesn't send.
+- Every account in "Who's playing?" shows its e-mail address the same way, with the domain below.
+- Holding Start no longer turns the mouse on or off, so games get that button: use the in-game menu (Back, or the PS/Xbox button).
 - A smaller package, 8.6 MB instead of 10: parts of OpenNOW only a PC uses are gone.
 
 #### Fixed
+- The picture no longer turns blocky, more and more, while a menu or a scene stands still.
+- A game could start without any sound, until the app was opened again.
 - Changing the order, the genre or the search leaves the library at the top, not halfway down.
 
 ### Español
 
 #### Cambios
+- Unos 8 ms menos de retraso y la mitad de uso del procesador al jugar: ahora el hardware de la TV descifra el video.
+- Las pérdidas cortas en el Wi-Fi se reparan sin pausas, con cerca de un 10 % más de datos. Las más largas se recuperan antes.
 - GFNwebOS tiene su propio logo, nítido en la pantalla de inicio de la TV.
-- Si se pierden paquetes, la imagen se recupera antes: la app ya no espera copias que el servidor no envía.
+- Todas las cuentas de "¿Quién va a jugar?" muestran su correo igual, con el dominio debajo.
+- Mantener Start ya no activa ni quita el ratón, así el juego recibe ese botón: usa el menú del juego (Atrás, o el botón PS/Xbox).
 - Un paquete más pequeño, 8,6 MB en vez de 10: se quitaron partes de OpenNOW que solo usa un PC.
 
 #### Correcciones
+- La imagen ya no se llena de cuadros, cada vez más, mientras un menú o una escena está quieta.
+- Un juego podía empezar sin ningún sonido hasta volver a abrir la app.
 - Al cambiar el orden, el género o la búsqueda, la biblioteca queda arriba, no a la mitad.
 
 ## [1.1.0] - 2026-12-15

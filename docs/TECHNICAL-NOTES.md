@@ -9,8 +9,11 @@ and by comparing screen captures.
 - [Tested hardware](#tested-hardware)
 - [2019 TVs with a Realtek board (k5lp, k3lp)](#2019-tvs-with-a-realtek-board-k5lp-k3lp)
 - [Picture freezes](#picture-freezes)
+- [A still picture that turns blocky](#a-still-picture-that-turns-blocky)
+- [No sound](#no-sound)
 - [Latency](#latency)
 - [Wi-Fi](#wi-fi)
+- [Lost packets](#lost-packets)
 - [Reference frames](#reference-frames)
 - [Storage and updates](#storage-and-updates)
 - [Verifying a fix](#verifying-a-fix)
@@ -94,6 +97,27 @@ which takes about 0.3 s plus the wait for a keyframe.
 As a safety net, the app asks for a keyframe after 0.4 s without a shown frame and reopens the
 decoder after 1.5 s.
 
+## A still picture that turns blocky
+
+On the UM7400, H.265 slowly fell apart into big blocks while the picture stood still, in any game.
+Its hardware decoder doesn't reproduce each picture exactly. The next one builds on it, so the errors
+add up, and GFN sends almost no keyframes: 2 in 9,094 recorded frames. The same recording decodes
+clean in FFmpeg and falls apart in `gfn-probe` with every load option, in 8 and 10 bits; H.264 stays
+clean. The server ignores requests for gradual refresh.
+
+The app now asks for a keyframe when none has come for 10 s (`crates/gfn-sink/src/refresh.rs`, H.265
+only). It is as big as the frames around it, about 55 KB, and leaves no pause or added lag, only one
+slightly softer frame.
+
+## No sound
+
+Some sessions on the UM7400 had no sound at all, in the launcher or the game, while the app kept
+sending it. The TV mutes an app's sound when its window goes out of sight, as it does for a moment
+when the app is opened right after it was closed. The app used to open its sound as it started, just
+before that, and nothing unmuted it. The sound chip's log (`/tmp/var/log/rtd_acpu1.log`) shows it:
+`MIXER.4 mute=1` half a second after `mute=0`. The sound is now opened with each game's stream, when
+the window has been in sight for long.
+
 ## Latency
 
 On the UM7400 the decoder shows an H.265 frame about **50 ms** after it arrives (median 50, p95 67)
@@ -101,6 +125,15 @@ and an H.264 one about **133 ms** after, with 1080p60 test clips. H.265 is there
 choice there. None of the load payload's options brings H.265 below 50 ms: turning off audio sync,
 a larger buffer, unpaced feeding, pausing at decode and turning off low delay were all tried, and
 `LIVE` contents add about 1.2 s.
+
+Before that, every video packet has to be decrypted (AES-256-GCM), and in software that took 259 µs
+each on the UM7400: 76% of a core, and about 10 ms for a frame of 40 packets. The processor has
+instructions for it (`aes pmull` in `/proc/cpuinfo`), but the Rust libraries only use them in 64-bit
+programs and the TV's are 32-bit. `gcm_armv8.c` does it in 5.7 µs. In Cyberpunk 2077, from a frame's
+last packet to the decoder went from 9.5 to 1.3 ms (p95 15 to 2.5), and the app's processor use from
+122% to 64% of a core. The routine is compared with the software for each session's key; if they
+differ, or the processor lacks the instructions, the software goes on doing it. The log says which:
+`NVST video decryption: hardware`.
 
 The TV's own picture processing comes on top. Its picture mode for HDR is separate from the one for
 SDR: choose **Game** for SDR and **HDR Game** for HDR in the TV's picture settings for the least
@@ -130,8 +163,8 @@ Other limits:
 
 ## Lost packets
 
-The server adds about two error-correction packets to each frame, so one or two lost packets are
-repaired. A burst of three or more isn't, and the picture stands still until a new keyframe arrives:
+The server adds error-correction packets to each frame, on its own about two, with which one or two
+lost packets are repaired. A longer burst isn't, and the picture stands still until a new keyframe arrives:
 about 130 ms in Assassin's Creed III, 132 times in 13 minutes of a bad evening and once in 7 minutes of
 a good one. The TV's kernel dropped nothing, so those packets were lost on the way to it.
 
@@ -139,7 +172,14 @@ OpenNOW's engine asks for the missing packets again and waited 52 ms for them be
 keyframe. In eight recorded sessions not one came back, nor did any packet arrive out of order that
 late. So after two gaps without an answer the wait is 12 ms, and one gap in 16 still waits in full in
 case the server starts answering. The gap is also noticed at the frame's own last packet instead of at
-the next frame, 16 ms earlier at 60 fps. Each gap leaves an `NVST packet gap` line in the log.
+the next frame, 16 ms earlier at 60 fps. Each gap leaves an `NVST packet gap` line in the log. Dropping packets on
+purpose in Cyberpunk 2077, the picture stands still for about 69 ms instead of 115.
+
+Better still is to repair the burst. The server ignores the amount asked for in `vqos[0].fec`, but
+takes it from `vqos[0].bllFec.minRequiredFecPackets` and `repairMinPercent`, even with `bllFec` off.
+The app asks for 15%, and for at least 6 packets with each frame from about 26 Mbps at 60 fps, fewer
+below that. Of 99 recorded losses, 47 were of up to 6 packets and 21 of up to 2. With 6 packets
+dropped on purpose every 2.5 s, 14 of 15 bursts went by without a pause. It costs about 10% more data.
 
 ## Reference frames
 

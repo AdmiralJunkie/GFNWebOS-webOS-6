@@ -114,7 +114,8 @@ con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus du
 - Decodificación por hardware con **Starfish**: H.264, H.265, AV1 (en televisores que lo admiten) y
   **HDR10**. El reproductor NDL opcional reproduce H.264 y vuelve a Starfish si falla.
 - Ajustes para baja latencia: contenido `WEBRTC`, marcas de tiempo en una cuadrícula pareja, un búfer
-  pequeño y la búsqueda de Wi-Fi Direct en pausa durante el juego.
+  pequeño, la búsqueda de Wi-Fi Direct en pausa durante el juego y el video descifrado con las
+  instrucciones AES del procesador de la TV.
 - Ajustes de resolución (720p a 4K), 30/60/120 fps, tasa de bits (10 a 75 Mbps), códec, HDR,
   reproductor de video, región del servidor (por proveedor) y Steam en Big Picture o en escritorio.
 - El HDR se pide solo para juegos que lo tienen, y la transmisión mantiene la resolución elegida.
@@ -122,13 +123,15 @@ con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus du
 - Estadísticas en pantalla (tecla roja): resolución, servidor, fps, tasa de bits, ping, jitter,
   pérdida de paquetes, tiempo de decodificación y retraso de pantalla.
 - Reproducción robusta: el decodificador se reabre tras volver de otra app, cuando un juego cambia de
-  resolución o de HDR a SDR, y cuando dejan de llegar cuadros.
+  resolución o de HDR a SDR, y cuando dejan de llegar cuadros. Las pérdidas cortas de paquetes se
+  reparan sin pausas.
 
 ### Controles
 - **Mandos Bluetooth** emparejados desde la pantalla Controles de la app (algunos televisores LG, como el
   C9, no emparejan mandos desde su propio menú). Probado con un DualSense.
-- **Modo mouse**: mantén Start, o elige "Usar como ratón" en el menú del juego. La palanca o las
-  flechas del control mueven el puntero, A hace clic, B clic derecho, la palanca derecha desplaza.
+- **Menú en el juego**: Atrás en el control remoto, o el botón PS/Xbox del mando.
+- **Modo mouse**: elige "Usar como ratón" en el menú del juego. La palanca o las flechas del control
+  mueven el puntero, A hace clic, B clic derecho, la palanca derecha desplaza.
 - El **Magic Remote** como mouse, a la escala de la transmisión; el puntero se oculta si no se usa.
 - **Teclas de colores**: roja para estadísticas, verde para el teclado en pantalla (o Jugar en la
   biblioteca), azul para clic derecho.
