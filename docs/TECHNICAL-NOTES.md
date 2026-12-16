@@ -122,6 +122,9 @@ back on afterwards, so phones can't find the TV to share their screen until the 
 
 Other limits:
 - The TV limits an app's UDP receive buffer to 512 KiB, so the default bitrate is 20 Mbps.
+- Receiving and decrypting video takes about 0.3 ms of one core per packet on the UM7400. In It Takes
+  Two at 1080p60 that was three quarters of a core for 24 Mbps of video, with no frame dropped. All of
+  it runs on one thread, so a much higher bitrate may not fit.
 - The UM7400's Wi-Fi handles 5 GHz (802.11ac), but only channels 36 to 48 and 149 to 165: it doesn't
   see a router on channels 52 to 144.
 

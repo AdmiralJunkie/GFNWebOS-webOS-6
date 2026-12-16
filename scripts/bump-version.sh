@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sets the app's version everywhere it is written: pkg/appinfo.json (the package and what the app
-# shows) and the workspace's Cargo.toml. See docs/RELEASING.md.
+# shows) and the workspace's Cargo.toml and Cargo.lock. See docs/RELEASING.md.
 #   scripts/bump-version.sh 1.1.0
 set -euo pipefail
 
@@ -25,8 +25,15 @@ if n != 1:
     sys.exit("Cargo.toml: no version under [workspace.package]")
 cargo.write_text(text, encoding="utf-8")
 
+lock = root / "Cargo.lock"
+text = lock.read_text(encoding="utf-8")
+text, n = re.subn(r'(?m)^(name = "gfn-[^"]*"\nversion = )"[^"]*"', rf'\g<1>"{version}"', text)
+if n == 0:
+    sys.exit("Cargo.lock: no gfn-* crates")
+lock.write_text(text, encoding="utf-8")
+
 changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
 if f"## [{version}]" not in changelog:
     print(f"note: CHANGELOG.md has no '## [{version}]' section yet; the release needs one", file=sys.stderr)
 EOF
-echo "version $version: pkg/appinfo.json and Cargo.toml"
+echo "version $version: pkg/appinfo.json, Cargo.toml and Cargo.lock"

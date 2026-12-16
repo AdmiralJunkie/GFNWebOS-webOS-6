@@ -13,11 +13,12 @@ GFNwebOS follows [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH`
 
 webOS takes exactly three numbers as a package version, so there are no `-beta` suffixes.
 
-The version is written in two places, which `scripts/bump-version.sh` keeps together:
+The version is written in three places, which `scripts/bump-version.sh` keeps together:
 
 - `pkg/appinfo.json`: the package's version, and the one the app shows in Settings and compares with
   GitHub's releases;
-- `Cargo.toml` (`[workspace.package]`): the crates' version.
+- `Cargo.toml` (`[workspace.package]`): the crates' version;
+- `Cargo.lock`: the same, for each crate.
 
 ## Branches
 
