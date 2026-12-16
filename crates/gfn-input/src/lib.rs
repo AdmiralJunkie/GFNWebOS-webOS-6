@@ -24,9 +24,6 @@ use mouse::{Arrow, StickMouse};
 
 const KEEPALIVE: Duration = Duration::from_millis(100);
 const VK_LSHIFT: u16 = 0xa0;
-/// Holding Start this long switches the mouse mode, as in Moonlight.
-const MOUSE_HOLD: Duration = Duration::from_millis(900);
-const BUTTON_START: u8 = 6;
 const SCANCODE_RETURN: i32 = 40;
 const SCANCODE_ESCAPE: i32 = 41;
 const SCANCODE_TAB: i32 = 43;
@@ -73,7 +70,6 @@ pub struct InputCapture {
     typing: VecDeque<Typed>,
     /// Set while the controller and the remote's arrows move a mouse instead of reaching the game.
     mouse: Option<StickMouse>,
-    start_held: Option<Instant>,
 }
 
 impl InputCapture {
@@ -93,7 +89,6 @@ impl InputCapture {
             last_keepalive: Instant::now(),
             typing: VecDeque::new(),
             mouse: None,
-            start_held: None,
         }
     }
 
@@ -283,10 +278,6 @@ impl InputCapture {
     /// Call once per main-loop iteration: re-sends controller state the server times out without.
     pub fn tick(&mut self) {
         self.flush_typing();
-        if self.start_held.is_some_and(|since| since.elapsed() >= MOUSE_HOLD) {
-            self.start_held = None;
-            self.set_mouse_mode(!self.mouse_mode());
-        }
         self.move_mouse();
         for input in self.gamepads.moved() {
             self.queue.push(input);
@@ -317,7 +308,6 @@ impl InputCapture {
         self.release_all();
         self.typing.clear();
         self.queue.discard_text();
-        self.start_held = None;
         if let Some(mouse) = &mut self.mouse {
             mouse.rest();
         }
@@ -331,9 +321,6 @@ impl InputCapture {
 
     /// `window_size` is in window coordinates (what mouse events use).
     pub fn handle(&mut self, event: InputEvent, window_size: (u32, u32)) {
-        if let InputEvent::ControllerButton { button: BUTTON_START, pressed, .. } = event {
-            self.start_held = pressed.then(Instant::now);
-        }
         if self.mouse_event(&event) {
             return;
         }
@@ -571,22 +558,13 @@ mod tests {
     }
 
     #[test]
-    fn holding_start_switches_the_mouse_mode() {
-        let (mut input, _, _) = capture(true);
+    fn guide_still_opens_the_menu_in_mouse_mode() {
+        let (mut input, queue, _) = capture(true);
         input.controller_connected(7);
-        let start = |pressed| InputEvent::ControllerButton { instance_id: 7, button: BUTTON_START, pressed };
-        input.handle(start(true), WINDOW);
-        input.tick();
-        assert!(!input.mouse_mode());
-        input.start_held = Instant::now().checked_sub(MOUSE_HOLD);
-        input.tick();
-        input.tick();
-        assert!(input.mouse_mode());
-        input.handle(start(false), WINDOW);
-        input.handle(start(true), WINDOW);
-        input.handle(start(false), WINDOW);
-        input.tick();
-        assert!(input.mouse_mode(), "a short press does not switch it");
+        input.set_mouse_mode(true);
+        drain(&queue);
+        input.handle(InputEvent::ControllerButton { instance_id: 7, button: 5, pressed: true }, WINDOW);
+        assert_eq!(drain(&queue), [CapturedInput::Guide]);
     }
 
     #[test]

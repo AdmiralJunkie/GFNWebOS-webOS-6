@@ -671,7 +671,7 @@ impl App {
         if on != self.mouse_mode {
             self.mouse_mode = on;
             let text = if on {
-                tr!("Mouse on: stick or arrows move  ·  A or OK clicks  ·  B right click  ·  X keyboard  ·  hold Start to finish", "Ratón activado: palanca o flechas para mover  ·  A u OK: clic  ·  B: clic derecho  ·  X: teclado  ·  mantén Start para salir")
+                tr!("Mouse on: stick or arrows move  ·  A or OK clicks  ·  B right click  ·  X keyboard  ·  Finish from the menu", "Ratón activado: palanca o flechas para mover  ·  A u OK: clic  ·  B: clic derecho  ·  X: teclado  ·  Se quita en el menú")
             } else {
                 tr!("Mouse off: the controller plays the game again", "Ratón desactivado: el control vuelve a manejar el juego")
             };
@@ -1222,7 +1222,7 @@ impl App {
                     Some(tr!("Click the picture to play  ·  Esc for the menu", "Haz clic en la imagen para jugar  ·  Esc para el menú"))
                 } else if hint && self.menu.is_none() {
                     Some(if TV {
-                        tr!("Back: menu  ·  Hold Start: mouse  ·  Red: statistics  ·  Green: keyboard", "Atrás: menú  ·  Mantén Start: ratón  ·  Rojo: estadísticas  ·  Verde: teclado")
+                        tr!("Back or PS/Xbox button: menu  ·  Red: statistics  ·  Green: keyboard", "Atrás o botón PS/Xbox: menú  ·  Rojo: estadísticas  ·  Verde: teclado")
                     } else {
                         tr!("Ctrl+Alt gives you the mouse back  ·  F3 for statistics", "Ctrl+Alt libera el ratón  ·  F3 para estadísticas")
                     })
