@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the TV binaries (gfn-app, gfn-probe, opennow-core) and packages build/<id>_<version>_arm.ipk.
+# Builds the TV binaries (gfn-app, opennow-core) and packages build/<id>_<version>_arm.ipk.
+# GFN_WITH_PROBE=1 adds gfn-probe, the developer tool, which the published package leaves out.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -7,7 +8,9 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$root/scripts/webos-env.sh"
 
 cd "$root"
-cargo "+$WEBOS_RUST_TOOLCHAIN" build "${WEBOS_CARGO_ARGS[@]}" --release -p gfn-app -p gfn-probe
+programs=(gfn-app)
+[[ "${GFN_WITH_PROBE:-}" == 1 ]] && programs+=(gfn-probe)
+cargo "+$WEBOS_RUST_TOOLCHAIN" build "${WEBOS_CARGO_ARGS[@]}" --release "${programs[@]/#/--package=}"
 
 # opennow-core is its own package, in vendor/OpenNOW. Its TV flags are given here rather
 # than inherited from this repo's .cargo/config.toml, which also exports a Starfish hook symbol
@@ -21,9 +24,10 @@ core_target="$root/target/opennow-core"
 
 out="$root/target/arm-unknown-linux-gnueabi/release"
 core="$core_target/arm-unknown-linux-gnueabi/release/opennow-core"
+binaries=("${programs[@]/#/$out/}" "$core")
 
 # ARMv6 CP15 barriers (mcr p15, 0, rX, c7, c10, 4|5) SIGILL on the TV; refuse to package any.
-for binary in "$out/gfn-app" "$out/gfn-probe" "$core"; do
+for binary in "${binaries[@]}"; do
     barriers="$("$WEBOS_SDK/bin/arm-webos-linux-gnueabi-objdump" -d "$binary" \
         | grep -cE 'mcr[[:space:]]+p?15, 0, r[0-9]+, c?r?7, c?r?10, \{?[45]\}?' || true)"
     if [[ "$barriers" != 0 ]]; then
@@ -32,4 +36,4 @@ for binary in "$out/gfn-app" "$out/gfn-probe" "$core"; do
     fi
 done
 
-python3 "$root/scripts/mkipk.py" "$out/gfn-app" "$root/build" "$out/gfn-probe" "$core"
+python3 "$root/scripts/mkipk.py" "$out/gfn-app" "$root/build" "${binaries[@]:1}"

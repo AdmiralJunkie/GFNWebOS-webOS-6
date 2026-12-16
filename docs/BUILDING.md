@@ -14,14 +14,16 @@
 
 ## What gets built
 
-`scripts/build-ipk.sh` builds three programs for the TV's 32-bit ARM userland and packages them as
+`scripts/build-ipk.sh` builds two programs for the TV's 32-bit ARM userland and packages them as
 `build/io.github.gfnwebos_<version>_arm.ipk`:
 
 | Program | What it is |
 | --- | --- |
 | `gfn-app` | The app: UI, input, playback |
 | `opennow-core` | OpenNOW's GeForce NOW core, built from [`vendor/OpenNOW`](../vendor/OpenNOW/README.md) |
-| `gfn-probe` | A developer tool that tests the TV's decoder without GeForce NOW |
+
+`GFN_WITH_PROBE=1 scripts/build-ipk.sh` adds a third, `gfn-probe`: a developer tool that tests the TV's
+decoder without GeForce NOW. Published packages leave it out.
 
 The build stops if any binary contains ARMv6 barrier instructions, which crash on the TV. The
 compiler wrappers in `scripts/` keep them out, so this only trips when something bypasses them.
@@ -184,8 +186,9 @@ too.
 
 ## Developer tools on the TV
 
-- `gfn-probe play-file <clip.h264|clip.h265>` plays a file through the same Starfish path as the app,
-  without GeForce NOW, and reports how long frames take to show (`--fps`, `--loops`, `--adaptive`,
-  `--header-at`; every option is described at the top of `crates/gfn-probe/src/main.rs`).
+- `gfn-probe play-file <clip.h264|clip.h265>` (in a package built with `GFN_WITH_PROBE=1`) plays a
+  file through the same Starfish path as the app, without GeForce NOW, and reports how long frames take
+  to show (`--fps`, `--loops`, `--adaptive`, `--header-at`; every option is described at the top of
+  `crates/gfn-probe/src/main.rs`).
 - Create `/tmp/io.github.gfnwebos.record` on the TV before starting a game to keep the frames around
   a picture stop in `/tmp/io.github.gfnwebos.stopped`.
