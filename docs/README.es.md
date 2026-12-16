@@ -199,7 +199,7 @@ un QR: escanéalo, descarga el nuevo `.ipk` e [instálalo](#instalación) como l
 la app que ya tienes**. No la borres antes.
 
 > [!NOTE]
-> La versión 1.0.0 todavía no puede actualizarse sola: la siguiente hay que instalarla a mano una vez.
+> La versión 1.0.0 no puede actualizarse sola: instala una vez a mano la versión más reciente, encima de ella.
 
 Cada versión y sus cambios están en el [registro de cambios](../CHANGELOG.md).
 

@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-15
+
 ### English
 
 #### Added
@@ -23,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Covers are downloaded at the size they are shown: about six times smaller, so they appear sooner.
 - The covers and screenshots kept on the TV take at most 64 MB.
 - Errors say what happened and what to do in one sentence, with fewer buttons.
+- The app no longer connects to NVIDIA's notification service, which it didn't use.
 
 #### Fixed
 - A short network drop while the library loads no longer ends in an error: the app tries again by itself.
@@ -38,6 +41,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Las carátulas se descargan al tamaño en que se ven: pesan unas seis veces menos y aparecen antes.
 - Las carátulas y capturas guardadas en la TV ocupan como máximo 64 MB.
 - Los errores dicen qué pasó y qué hacer en una frase, con menos botones.
+- La app ya no se conecta al servicio de notificaciones de NVIDIA, que no usaba.
 
 #### Correcciones
 - Un corte breve de red al cargar la biblioteca ya no termina en error: la app lo intenta de nuevo sola.
@@ -94,5 +98,6 @@ La primera versión de GFNwebOS.
 - Tirones cada medio segundo por Wi-Fi: la búsqueda de Wi-Fi Direct se pausa durante el juego.
 - Tiempos de cuadro parejos para el decodificador cuando los cuadros llegan desiguales por Wi-Fi.
 
-[Unreleased]: https://github.com/Maurxp/GFNwebOS/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Maurxp/GFNwebOS/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Maurxp/GFNwebOS/releases/tag/v1.0.0

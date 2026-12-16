@@ -201,7 +201,7 @@ QR code instead: scan it, download the new `.ipk` and [install it](#installing) 
 time, **over the app you have**. Don't remove that one first.
 
 > [!NOTE]
-> Version 1.0.0 can't update itself yet: the version after it has to be installed by hand once.
+> Version 1.0.0 can't update itself: install the latest version by hand once, over it.
 
 Every version and what changed in it is in the [changelog](CHANGELOG.md).
 
