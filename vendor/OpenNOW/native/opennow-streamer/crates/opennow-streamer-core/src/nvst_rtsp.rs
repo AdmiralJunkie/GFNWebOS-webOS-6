@@ -1380,6 +1380,14 @@ fn omit_server_announce_attributes(announce: &str, describe: &str) -> String {
     filtered
 }
 
+/// gfn-webos: the least error-correction packets to ask for with each frame: 15% of an average one
+/// at the chosen bitrate, so that a slow connection isn't filled with them, up to 6, which repair
+/// half of the losses seen on Wi-Fi. The server's own least is 2.
+fn least_fec_packets(bitrate_kbps: u64, fps: u64, packet_size: u64) -> u64 {
+    let frame_packets = bitrate_kbps * 1_000 / 8 / fps.max(1) / packet_size.max(1);
+    (frame_packets * 15 / 100).clamp(2, 6)
+}
+
 fn build_announce(context: &SessionContext, params: AnnounceParams<'_>) -> String {
     let (width, height) = resolution(context);
     let fps = negotiated_fps(context);
@@ -1439,6 +1447,14 @@ fn build_announce(context: &SessionContext, params: AnnounceParams<'_>) -> Strin
         "a=x-nv-vqos[0].fec.repairMinPercent:20".to_owned(),
         "a=x-nv-vqos[0].fec.repairMaxPercent:35".to_owned(),
         "a=x-nv-vqos[0].bllFec.enable:0".to_owned(),
+        // gfn-webos: the server takes its least amount of error correction from here, not from
+        // the fec values above. Its own 2 packets or 5% left most bursts of lost packets
+        // unrepaired, and it doesn't send lost packets again.
+        format!(
+            "a=x-nv-vqos[0].bllFec.minRequiredFecPackets:{}",
+            least_fec_packets(bitrate, fps, params.video_packet_size as u64)
+        ),
+        "a=x-nv-vqos[0].bllFec.repairMinPercent:15".to_owned(),
         "a=x-nv-vqos[0].drc.enable:0".to_owned(),
         // gfn-webos: stop server-side resolution control. On an LG CineBeam Q the
         // server stepped AV1 down 1080p -> 900p -> 720p -> 540p within a minute on a clean
@@ -2274,6 +2290,16 @@ mod tests {
             stream.color_quality.bit_depth(),
             if stream.color_quality.is_444() { 3 } else { 1 },
         )
+    }
+
+    #[test]
+    fn error_correction_grows_with_the_frames_it_protects() {
+        assert_eq!(least_fec_packets(10_000, 60, 1280), 2);
+        assert_eq!(least_fec_packets(20_000, 60, 1280), 4);
+        assert_eq!(least_fec_packets(50_000, 60, 1280), 6);
+        assert_eq!(least_fec_packets(50_000, 120, 1280), 6);
+        assert_eq!(least_fec_packets(10_000, 120, 1280), 2);
+        assert_eq!(least_fec_packets(0, 0, 0), 2);
     }
 
     #[test]
