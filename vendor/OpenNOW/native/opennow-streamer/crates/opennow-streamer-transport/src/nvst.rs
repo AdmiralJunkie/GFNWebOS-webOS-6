@@ -212,6 +212,12 @@ const MAX_REORDER_WINDOW: usize = 2_048;
 // Keep the wait exceptional and bounded, but long enough for a retransmission to beat an IDR
 // reset. This adds latency only while a sequence gap is open; the normal path still drains at once.
 const MJOLNIR_REORDER_DEQUEUE_TIMEOUT: Duration = Duration::from_millis(52);
+// gfn-webos: the wait once a server has shown that it doesn't answer retransmission requests
+// (`RetransmissionWait`). It only has to outlast packets that arrive out of order.
+const UNANSWERED_REORDER_DEQUEUE_TIMEOUT: Duration = Duration::from_millis(12);
+const UNANSWERED_GAPS_BEFORE_SHORT_WAIT: u32 = 2;
+// One gap in this many still waits in full, to notice a server that starts answering.
+const UNANSWERED_GAPS_PER_FULL_WAIT: u32 = 16;
 // The replay filter must be at least as deep as the reorder/NACK window. The old 64-packet bitmap
 // rejected valid retransmissions after roughly 10 ms on a high-bitrate stream, guaranteeing that
 // every NACK eventually degraded into a keyframe reset.
@@ -3739,6 +3745,10 @@ impl FecBlock {
         None
     }
 
+    fn last_packet_arrived(&self) -> bool {
+        self.shards.last().is_some_and(Option::is_some)
+    }
+
     fn has_enough_shards(&self) -> bool {
         self.shards.iter().filter(|shard| shard.is_some()).count() >= self.layout.data_shards
     }
@@ -3869,10 +3879,51 @@ impl FecBlock {
     }
 }
 
+/// How long an unrepairable gap waits for its retransmission before a keyframe is asked for.
+///
+/// Waiting only pays off if the server retransmits. While it does, or until it has been given the
+/// chance, a gap gets the whole `MJOLNIR_REORDER_DEQUEUE_TIMEOUT`; after that the picture would
+/// stay frozen for those 52 ms for nothing, so the wait drops to the reordering allowance.
+#[derive(Debug, Default)]
+struct RetransmissionWait {
+    unanswered: u32,
+    last_gap: Option<(u64, u64, Instant)>,
+}
+
+impl RetransmissionWait {
+    fn timeout(&self) -> Duration {
+        if self.unanswered < UNANSWERED_GAPS_BEFORE_SHORT_WAIT
+            || self.unanswered % UNANSWERED_GAPS_PER_FULL_WAIT == 0
+        {
+            MJOLNIR_REORDER_DEQUEUE_TIMEOUT
+        } else {
+            UNANSWERED_REORDER_DEQUEUE_TIMEOUT
+        }
+    }
+
+    /// A gap that began at `started` was given up on.
+    fn gave_up(&mut self, first: u64, last: u64, started: Instant) {
+        self.unanswered = self.unanswered.saturating_add(1);
+        self.last_gap = Some((first, last, started));
+    }
+
+    /// A packet arrived; `retransmitted` if it fills a gap that had been asked for.
+    fn received(&mut self, index: u64, retransmitted: bool, now: Instant) {
+        let would_have_made_it = self.last_gap.is_some_and(|(first, last, started)| {
+            (first..=last).contains(&index)
+                && now.saturating_duration_since(started) < MJOLNIR_REORDER_DEQUEUE_TIMEOUT
+        });
+        if retransmitted || would_have_made_it {
+            self.unanswered = 0;
+        }
+    }
+}
+
 struct FecReorderBuffer {
     blocks: BTreeMap<u64, FecBlock>,
     completed_through: Option<u64>,
     gap_wait: Option<(u64, Instant)>,
+    retransmission: RetransmissionWait,
     shard_len: usize,
 }
 
@@ -3882,6 +3933,7 @@ impl FecReorderBuffer {
             blocks: BTreeMap::new(),
             completed_through: None,
             gap_wait: None,
+            retransmission: RetransmissionWait::default(),
             shard_len: video_packet_size + NVST_FEC_RTP_HEADER_ALLOWANCE,
         }
     }
@@ -3893,6 +3945,7 @@ impl FecReorderBuffer {
     }
 
     fn push(&mut self, packet: RtpPacket, layout: FecPacketLayout, now: Instant) -> ReorderResult {
+        let timeout = self.retransmission.timeout();
         let packet_base = packet.index.saturating_sub(layout.shard_index as u64);
         if self
             .completed_through
@@ -3956,12 +4009,13 @@ impl FecReorderBuffer {
                         now
                     }
                 };
-                if now.saturating_duration_since(started) < MJOLNIR_REORDER_DEQUEUE_TIMEOUT
+                if now.saturating_duration_since(started) < timeout
                     && base.saturating_sub(expected) < MAX_REORDER_WINDOW as u64
                     && self.blocks.len() < MAX_PENDING_FEC_BLOCKS
                 {
                     break;
                 }
+                self.retransmission.gave_up(expected, base - 1, started);
                 result.recovery = Some(NvstRecovery::PacketGap {
                     first_missing_index: expected,
                     last_missing_index: base - 1,
@@ -4015,10 +4069,11 @@ impl FecReorderBuffer {
                 }
             }
 
-            // A later block proves that the head block has stopped arriving normally. Ask for
-            // only the first contiguous missing run and retain all subsequent blocks while the
-            // retransmission is in flight.
-            if self.blocks.len() == 1 {
+            // A later block, or the head block's own last packet, proves that the head block has
+            // stopped arriving normally. Ask for only the first contiguous missing run and retain
+            // all subsequent blocks while the retransmission is in flight. gfn-webos: the last
+            // packet counts too, which notices the loss a frame earlier.
+            if self.blocks.len() == 1 && !head.last_packet_arrived() {
                 break;
             }
             let (first_missing, last_missing) = head
@@ -4036,7 +4091,7 @@ impl FecReorderBuffer {
                 .blocks
                 .last_key_value()
                 .map_or(0, |(&last_base, _)| last_base.saturating_sub(base));
-            if now.saturating_duration_since(started) < MJOLNIR_REORDER_DEQUEUE_TIMEOUT
+            if now.saturating_duration_since(started) < timeout
                 && block_span < MAX_REORDER_WINDOW as u64
                 && self.blocks.len() < MAX_PENDING_FEC_BLOCKS
             {
@@ -4050,6 +4105,16 @@ impl FecReorderBuffer {
             let (first_missing_index, last_missing_index) = failed
                 .missing_data_range()
                 .expect("an incomplete FEC block has missing data");
+            eprintln!(
+                "NVST packet gap: frame={} data={} parity={} lost={} missing={first_missing_index}..={last_missing_index} waitedMs={}",
+                failed.layout.frame_index,
+                failed.layout.data_shards,
+                failed.layout.parity_shards,
+                failed.shards.iter().filter(|shard| shard.is_none()).count(),
+                now.saturating_duration_since(started).as_millis(),
+            );
+            self.retransmission
+                .gave_up(first_missing_index, last_missing_index, started);
             result.recovery = Some(NvstRecovery::PacketGap {
                 first_missing_index,
                 last_missing_index,
@@ -4422,6 +4487,9 @@ impl NvstVideoReceiver {
             self.authenticated_packets > 1 && sequence <= self.highest_sequence_received;
         self.highest_sequence_received = self.highest_sequence_received.max(sequence);
         let retransmitted = self.config.feedback.resolve_nack(packet.index);
+        self.fec_reorder
+            .retransmission
+            .received(packet.index, retransmitted, now);
         if retransmitted {
             self.recovered_retransmissions += 1;
         }
@@ -11216,6 +11284,84 @@ mod tests {
             "a healthy completed block must retain the original packet allocation"
         );
         assert_eq!(reorder.blocks.len(), 1, "the successor stays buffered");
+    }
+
+    #[test]
+    fn a_gap_waits_less_once_the_server_has_not_answered_and_in_full_again_when_it_does() {
+        let now = Instant::now();
+        let mut wait = RetransmissionWait::default();
+        for gap in 0..u64::from(UNANSWERED_GAPS_BEFORE_SHORT_WAIT) {
+            assert_eq!(wait.timeout(), MJOLNIR_REORDER_DEQUEUE_TIMEOUT);
+            wait.gave_up(gap * 10, gap * 10 + 2, now);
+        }
+        assert_eq!(wait.timeout(), UNANSWERED_REORDER_DEQUEUE_TIMEOUT);
+
+        // Packets outside the gap, or later than the full wait, change nothing.
+        let late = now + MJOLNIR_REORDER_DEQUEUE_TIMEOUT;
+        wait.received(9, false, now);
+        wait.received(11, false, late);
+        assert_eq!(wait.timeout(), UNANSWERED_REORDER_DEQUEUE_TIMEOUT);
+
+        // One the full wait would have caught does.
+        wait.received(11, false, late - Duration::from_millis(1));
+        assert_eq!(wait.timeout(), MJOLNIR_REORDER_DEQUEUE_TIMEOUT);
+
+        for _ in 0..UNANSWERED_GAPS_PER_FULL_WAIT {
+            wait.gave_up(20, 22, now);
+        }
+        assert_eq!(wait.timeout(), MJOLNIR_REORDER_DEQUEUE_TIMEOUT);
+        wait.gave_up(20, 22, now);
+        assert_eq!(wait.timeout(), UNANSWERED_REORDER_DEQUEUE_TIMEOUT);
+        wait.received(99, true, now);
+        assert_eq!(wait.timeout(), MJOLNIR_REORDER_DEQUEUE_TIMEOUT);
+    }
+
+    #[test]
+    fn the_last_packet_of_a_frame_reveals_a_gap_without_the_next_frame() {
+        fn packet(index: u64) -> (RtpPacket, FecPacketLayout) {
+            let packet = RtpPacket {
+                index,
+                header: RtpHeader {
+                    payload_type: 96,
+                    sequence_number: index as u16,
+                    timestamp: 90_000,
+                    ssrc: 1,
+                    payload_offset: RTP_FIXED_HEADER_LEN,
+                    has_padding: false,
+                    gs_video_header: None,
+                },
+                plaintext: vec![0; 32],
+                origin: RtpPacketOrigin::Authenticated,
+            };
+            let layout = FecPacketLayout {
+                frame_index: ((index - 100) / 5) as u32,
+                block_index: 0,
+                last_block_index: 0,
+                shard_index: ((index - 100) % 5) as usize,
+                data_shards: 4,
+                parity_shards: 1,
+            };
+            (packet, layout)
+        }
+        let started = Instant::now();
+        let mut reorder = FecReorderBuffer::new(48);
+        let mut push = |index, at: u64| {
+            let (packet, layout) = packet(index);
+            reorder.push(packet, layout, started + Duration::from_millis(at))
+        };
+        assert_eq!(push(100, 0).nack, None);
+        assert_eq!(push(103, 0).nack, None, "more of the frame may be on its way");
+        assert_eq!(push(104, 0).nack, Some((101, 102)));
+        let next = push(105, 16);
+        assert!(next.recovery.is_none(), "the first gaps wait in full");
+        assert_eq!(next.nack, Some((101, 102)));
+        assert_eq!(
+            push(106, 52).recovery,
+            Some(NvstRecovery::PacketGap {
+                first_missing_index: 101,
+                last_missing_index: 102,
+            })
+        );
     }
 
     #[test]

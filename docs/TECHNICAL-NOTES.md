@@ -128,6 +128,19 @@ Other limits:
 - The UM7400's Wi-Fi handles 5 GHz (802.11ac), but only channels 36 to 48 and 149 to 165: it doesn't
   see a router on channels 52 to 144.
 
+## Lost packets
+
+The server adds about two error-correction packets to each frame, so one or two lost packets are
+repaired. A burst of three or more isn't, and the picture stands still until a new keyframe arrives:
+about 130 ms in Assassin's Creed III, 132 times in 13 minutes of a bad evening and once in 7 minutes of
+a good one. The TV's kernel dropped nothing, so those packets were lost on the way to it.
+
+OpenNOW's engine asks for the missing packets again and waited 52 ms for them before asking for the
+keyframe. In eight recorded sessions not one came back, nor did any packet arrive out of order that
+late. So after two gaps without an answer the wait is 12 ms, and one gap in 16 still waits in full in
+case the server starts answering. The gap is also noticed at the frame's own last packet instead of at
+the next frame, 16 ms earlier at 60 fps. Each gap leaves an `NVST packet gap` line in the log.
+
 ## Reference frames
 
 The first try on the UM7400 showed no picture at all: the server's H.265 stream kept 15 reference
