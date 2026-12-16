@@ -803,7 +803,7 @@ dependencies = [
 
 [[package]]
 name = "gfn-app"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "ctrlc",
  "fontdue",
@@ -826,14 +826,14 @@ dependencies = [
 
 [[package]]
 name = "gfn-core-client"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "gfn-input"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "gfn-sdl",
  "libc",
@@ -843,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "gfn-luna"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "cc",
  "serde_json",
@@ -851,7 +851,7 @@ dependencies = [
 
 [[package]]
 name = "gfn-probe"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "gfn-core-client",
  "gfn-luna",
@@ -862,11 +862,11 @@ dependencies = [
 
 [[package]]
 name = "gfn-sdl"
-version = "1.2.0"
+version = "1.2.1"
 
 [[package]]
 name = "gfn-sink"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "audiopus_sys",
  "gfn-sdl",
@@ -879,7 +879,7 @@ dependencies = [
 
 [[package]]
 name = "gfn-starfish"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "cc",
  "serde_json",

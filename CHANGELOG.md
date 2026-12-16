@@ -12,6 +12,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-16
+
+### English
+
+#### Fixed
+- The package no longer has the dates that made TVs with webOS 5 refuse it with "-5: ipk verified failed". Whether games play there is still unknown.
+
+### Español
+
+#### Correcciones
+- El paquete ya no lleva las fechas por las que las TV con webOS 5 lo rechazaban con "-5: ipk verified failed". Aún no se sabe si allí los juegos funcionan.
+
 ## [1.2.0] - 2026-12-16
 
 ### English
@@ -130,7 +142,8 @@ La primera versión de GFNwebOS.
 - Tirones cada medio segundo por Wi-Fi: la búsqueda de Wi-Fi Direct se pausa durante el juego.
 - Tiempos de cuadro parejos para el decodificador cuando los cuadros llegan desiguales por Wi-Fi.
 
-[Unreleased]: https://github.com/Maurxp/GFNwebOS/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/Maurxp/GFNwebOS/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/Maurxp/GFNwebOS/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Maurxp/GFNwebOS/releases/tag/v1.0.0
