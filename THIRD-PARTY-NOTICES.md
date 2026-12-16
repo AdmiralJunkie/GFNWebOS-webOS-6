@@ -20,8 +20,6 @@ The Opus decoder is built from the sources OpenNOW vendors
 (`vendor/OpenNOW/native/opennow-streamer/vendor/audiopus-sys`): audiopus-sys under the licence in its
 `LICENSE.md`, the Opus codec under its BSD licence in `opus/COPYING`.
 
-The app icon (`pkg/icon.png`) is scaled down from OpenNOW's logo
-(`logo.png` in its repository), under the same MIT licence.
 
 ## moonlight-tv (GPL-3.0) / ss4s (LGPL-3.0)
 

@@ -66,9 +66,10 @@ def main():
     data = [
         (f"{app_dir}/appinfo.json", json.dumps(appinfo, indent=2).encode(), 0o644),
         (f"{app_dir}/{appinfo['main']}", binary.read_bytes(), 0o755),
-        (f"{app_dir}/icon.png", (ROOT / "pkg/icon.png").read_bytes(), 0o644),
         (f"usr/palm/packages/{app_id}/packageinfo.json", json.dumps(packageinfo, indent=2).encode(), 0o644),
     ] + [(f"{app_dir}/{extra.name}", extra.read_bytes(), 0o755) for extra in extras]
+    icons = {appinfo[key] for key in ("icon", "largeIcon", "extraLargeIcon")}
+    data += [(f"{app_dir}/{icon}", (ROOT / "pkg" / icon).read_bytes(), 0o644) for icon in icons]
     data += [(f"{app_dir}/licenses/{name}", (ROOT / path).read_bytes(), 0o644) for name, path in LICENSES.items()]
     installed_kb = sum(len(body) for _, body, _ in data) // 1024 + 1
     control = (f"Package: {app_id}\nVersion: {version}\nSection: misc\nPriority: optional\n"

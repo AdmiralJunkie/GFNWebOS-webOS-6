@@ -1,8 +1,9 @@
 <div align="center">
 
-<img src="pkg/icon.png" alt="GFNwebOS icon" width="96">
-
-# GFNwebOS
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/banner-dark.png">
+  <img src="assets/brand/banner-light.png" alt="GFNwebOS" width="720">
+</picture>
 
 **A native GeForce NOW client for LG webOS TVs.**<br>
 No browser, no Chromium: the stream goes straight to the TV's hardware video decoder, with a
@@ -121,7 +122,7 @@ with sample data. Game names and artwork belong to their owners, see the
 - A stats overlay (Red key): resolution, server, fps, bitrate, ping, jitter, packet loss, decode time
   and display lag.
 - Robust playback: the decoder is reopened after another app took the screen, when a game changes
-  resolution, and when frames stop arriving.
+  resolution or from HDR to SDR, and when frames stop arriving.
 
 ### Input
 - **Bluetooth controllers** paired from the app's Controllers screen (some LG TVs, such as the C9,
@@ -207,7 +208,7 @@ Every version and what changed in it is in the [changelog](CHANGELOG.md).
 
 ## Building from source
 
-The TV build runs on Linux or macOS with Rust nightly and the webosbrew NDK; a Docker image with
+The TV build runs on Linux or macOS (on Windows, through WSL 2) with Rust nightly and the webosbrew NDK; a Docker image with
 everything ready is included, and the same UI runs as a **desktop simulator**.
 
 ```sh
@@ -216,9 +217,11 @@ cd GFNwebOS
 scripts/build-ipk.sh        # → build/io.github.gfnwebos_<version>_arm.ipk
 ```
 
-Requirements, Docker, the simulator and tests: **[docs/BUILDING.md](docs/BUILDING.md)**.
+Requirements, Docker, the simulator and tests: **[docs/BUILDING.md](docs/BUILDING.md)** (in English).
 
 ## Documentation
+
+The technical documentation is in English:
 
 | Document | What's in it |
 | --- | --- |
@@ -229,7 +232,6 @@ Requirements, Docker, the simulator and tests: **[docs/BUILDING.md](docs/BUILDIN
 | [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) | Reporting problems, trying other TVs, sending changes |
 | [docs/SECURITY.md](docs/SECURITY.md) | Reporting a vulnerability, and what the app does with your account |
 | [CHANGELOG.md](CHANGELOG.md) | Every release |
-| [docs/README.es.md](docs/README.es.md) | Este README en español |
 
 ## Roadmap and known gaps
 

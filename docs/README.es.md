@@ -1,8 +1,9 @@
 <div align="center">
 
-<img src="../pkg/icon.png" alt="Icono de GFNwebOS" width="96">
-
-# GFNwebOS
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/banner-dark.png">
+  <img src="../assets/brand/banner-light.png" alt="GFNwebOS" width="720">
+</picture>
 
 **Un cliente nativo de GeForce NOW para televisores LG con webOS.**<br>
 Sin navegador ni Chromium: el video va directo al decodificador por hardware del televisor, con una
@@ -11,6 +12,8 @@ interfaz pensada para el control remoto y los mandos.
 [![CI](https://github.com/Maurxp/GFNwebOS/actions/workflows/ci.yml/badge.svg)](https://github.com/Maurxp/GFNwebOS/actions/workflows/ci.yml)
 [![Última versión](https://img.shields.io/github/v/release/Maurxp/GFNwebOS?label=versi%C3%B3n)](https://github.com/Maurxp/GFNwebOS/releases/latest)
 [![Licencia: GPL-3.0-or-later](https://img.shields.io/badge/licencia-GPL--3.0--or--later-blue)](../LICENSE)
+![Plataforma: LG webOS 4.x](https://img.shields.io/badge/plataforma-LG%20webOS%204.x-a50034)
+![Escrito en Rust](https://img.shields.io/badge/escrito%20en-Rust-b7410e)
 
 [English](../README.md) · **Español**
 
@@ -33,7 +36,7 @@ interfaz pensada para el control remoto y los mandos.
 - [Actualizaciones](#actualizaciones)
 - [Compilar desde el código](#compilar-desde-el-código)
 - [Documentación](#documentación)
-- [Pendientes](#pendientes)
+- [Hoja de ruta y pendientes](#hoja-de-ruta-y-pendientes)
 - [Créditos](#créditos)
 - [Descargo de responsabilidad y marcas](#descargo-de-responsabilidad-y-marcas)
 - [Licencia](#licencia)
@@ -215,7 +218,7 @@ cd GFNwebOS
 scripts/build-ipk.sh        # → build/io.github.gfnwebos_<versión>_arm.ipk
 ```
 
-Requisitos, Docker, el simulador y las pruebas: **[BUILDING.md](BUILDING.md)** (en inglés).
+Requisitos, Docker, el simulador y las pruebas: **[docs/BUILDING.md](BUILDING.md)** (en inglés).
 
 ## Documentación
 
@@ -223,15 +226,15 @@ La documentación técnica está en inglés:
 
 | Documento | Contenido |
 | --- | --- |
-| [BUILDING.md](BUILDING.md) | Herramientas, compilar el `.ipk`, Docker, simulador, pruebas, instalar por ssh |
-| [RELEASING.md](RELEASING.md) | Versionamiento y cómo se publica una versión (y su `.ipk`) |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Cómo encajan los crates y qué viene de OpenNOW |
-| [TECHNICAL-NOTES.md](TECHNICAL-NOTES.md) | Lo aprendido en televisores reales: decodificador, congelamientos, latencia, Wi-Fi |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Reportar problemas, probar otros televisores, enviar cambios |
-| [SECURITY.md](SECURITY.md) | Reportar una vulnerabilidad, y qué hace la app con tu cuenta |
+| [docs/BUILDING.md](BUILDING.md) | Herramientas, compilar el `.ipk`, Docker, simulador, pruebas, instalar por ssh |
+| [docs/RELEASING.md](RELEASING.md) | Versionamiento y cómo se publica una versión (y su `.ipk`) |
+| [docs/ARCHITECTURE.md](ARCHITECTURE.md) | Cómo encajan los crates y qué viene de OpenNOW |
+| [docs/TECHNICAL-NOTES.md](TECHNICAL-NOTES.md) | Lo aprendido en televisores reales: decodificador, congelamientos, latencia, Wi-Fi |
+| [docs/CONTRIBUTING.md](CONTRIBUTING.md) | Reportar problemas, probar otros televisores, enviar cambios |
+| [docs/SECURITY.md](SECURITY.md) | Reportar una vulnerabilidad, y qué hace la app con tu cuenta |
 | [CHANGELOG.md](../CHANGELOG.md) | Todas las versiones |
 
-## Pendientes
+## Hoja de ruta y pendientes
 
 El núcleo de OpenNOW puede hacer esto, pero GFNwebOS aún no lo ofrece:
 
@@ -241,7 +244,7 @@ El núcleo de OpenNOW puede hacer esto, pero GFNwebOS aún no lo ofrece:
 - Micrófono y chat de voz; capturas y grabación.
 
 Sin probar aún: 4K y 120 fps, cuentas gratuitas (anuncios en la fila) y la mayoría de modelos de TV.
-Los reportes y pull requests son bienvenidos: ver [CONTRIBUTING.md](CONTRIBUTING.md).
+Los reportes y pull requests son bienvenidos: ver [docs/CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Créditos
 
