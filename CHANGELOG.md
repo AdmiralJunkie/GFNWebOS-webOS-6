@@ -22,6 +22,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 #### Changed
 - Covers are downloaded at the size they are shown: about six times smaller, so they appear sooner.
 - The covers and screenshots kept on the TV take at most 64 MB.
+- Errors say what happened and what to do in one sentence, with fewer buttons.
+
+#### Fixed
+- A short network drop while the library loads no longer ends in an error: the app tries again by itself.
 
 ### Español
 
@@ -33,6 +37,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 #### Cambios
 - Las carátulas se descargan al tamaño en que se ven: pesan unas seis veces menos y aparecen antes.
 - Las carátulas y capturas guardadas en la TV ocupan como máximo 64 MB.
+- Los errores dicen qué pasó y qué hacer en una frase, con menos botones.
+
+#### Correcciones
+- Un corte breve de red al cargar la biblioteca ya no termina en error: la app lo intenta de nuevo sola.
 
 ## [1.0.0] - 2026-12-14
 

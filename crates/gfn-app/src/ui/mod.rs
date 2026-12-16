@@ -40,6 +40,7 @@ const TILE: Rgba = [38, 40, 48, 255];
 const BUTTON: Rgba = [52, 55, 64, 255];
 const TEXT: Rgba = [240, 241, 243, 255];
 const DIM: Rgba = [150, 155, 166, 255];
+const FAINT: Rgba = [98, 102, 112, 255];
 const ACCENT: Rgba = [118, 185, 0, 255];
 const ON_ACCENT: Rgba = [12, 14, 10, 255];
 const WARN: Rgba = [255, 120, 100, 255];
@@ -113,6 +114,8 @@ enum Action {
     Bluetooth(Command),
     /// Ask before signing out.
     AskSignOut,
+    /// The account picker, over a library that did not load.
+    PickAccount,
     SignOut,
     /// Make this saved account (`userId`) the active one.
     SwitchAccount(String),
@@ -146,11 +149,19 @@ struct Menu {
     first: usize,
     /// What Back does.
     back: Action,
+    /// Small print under the buttons: what Back does when no button says it, and an error's code.
+    foot: (String, String),
 }
 
 impl Menu {
     fn new(title: impl Into<String>, message: impl Into<String>, items: Vec<(String, Action)>, back: Action) -> Self {
-        Self { title: title.into(), message: message.into(), items, focus: 0, first: 0, back }
+        Self { title: title.into(), message: message.into(), items, focus: 0, first: 0, back, foot: Default::default() }
+    }
+
+    /// An error in plain words, with its code in the corner.
+    fn problem(title: &str, error: &str, items: Vec<(String, Action)>, back: Action) -> Self {
+        eprintln!("{title}: {error}");
+        Self { foot: (String::new(), lang::problem_code(error).to_owned()), ..Self::new(title, lang::problem(error), items, back) }
     }
 
     fn shown(&self) -> usize {
@@ -187,6 +198,8 @@ pub struct App {
     provider: String,
     /// The other accounts saved on this TV.
     others: Vec<SavedAccount>,
+    /// Why the library did not load, until it does or another account takes over.
+    library_failure: Option<String>,
     commands: Option<Sender<account::Command>>,
     /// Goes back from the sign-in code to the provider choice.
     sign_in_cancel: Option<Sender<()>>,
@@ -262,6 +275,7 @@ impl App {
             user: String::new(),
             provider: String::new(),
             others: Vec::new(),
+            library_failure: None,
             commands: None,
             sign_in_cancel: None,
             regions: Vec::new(),
@@ -364,6 +378,9 @@ impl App {
                 });
             }
             "error" => self.account(account::Progress::Failed("catalog.library.list: request timed out".into())),
+            "library-failed" => {
+                self.account(account::Progress::LibraryFailed("catalog.library.list: network_error: Catalog query failed: error sending request".into()));
+            }
             // The simulator's scripted Bluetooth service fills the list over the first seconds.
             "controllers" => self.open_controllers(),
             "settings" => {
@@ -406,7 +423,7 @@ impl App {
             }
             other => {
                 return Err(format!(
-                    "--preview {other}: one of signin, provider, accounts, queue, launching, conflict, menu, stats, keyboard, error, controllers, settings, library, genres, detail, viewer, update, notes, installing, manual-update, failed-update"
+                    "--preview {other}: one of signin, provider, accounts, queue, launching, conflict, menu, stats, keyboard, error, library-failed, controllers, settings, library, genres, detail, viewer, update, notes, installing, manual-update, failed-update"
                 ));
             }
         }
@@ -524,16 +541,13 @@ impl App {
                     *art = art::cover(art, width);
                 }
                 self.library.set_games(games);
+                self.library_failure = None;
                 self.screen = Screen::Library;
             }
             account::Progress::LibraryFailed(message) => {
                 self.screen = Screen::Starting(tr!("Your library didn't load", "Tu biblioteca no cargó").into());
-                let mut items = vec![(tr!("Try again", "Intentar de nuevo").to_owned(), Action::RetryLibrary)];
-                items.extend(switch_items(&self.others));
-                items.push((tr!("Add another account", "Agregar otra cuenta").into(), Action::AddAccount));
-                items.push((tr!("Sign out of this account", "Cerrar sesión en esta cuenta").into(), Action::SignOut));
-                items.push((tr!("Exit", "Salir").into(), Action::Exit));
-                self.menu = Some(Menu::new(tr!("Your library didn't load", "Tu biblioteca no cargó"), lang::problem(&message), items, Action::Exit));
+                self.library_failure = Some(message);
+                self.show_library_failure();
             }
             account::Progress::Regions(regions) => self.regions = regions,
             account::Progress::Notice(message) => self.menu = Some(notice_menu(tr!("Accounts", "Cuentas"), message)),
@@ -541,12 +555,25 @@ impl App {
             account::Progress::Failed(message) => {
                 if !self.quitting {
                     self.screen = Screen::Fatal;
-                    self.menu = Some(Menu::new(tr!("Something went wrong", "Algo salió mal"), lang::problem(&message), vec![(tr!("Exit", "Salir").into(), Action::Exit)], Action::Exit));
+                    self.menu = Some(Menu::problem(tr!("Something went wrong", "Algo salió mal"), &message, vec![(tr!("Exit", "Salir").into(), Action::Exit)], Action::Exit));
                 } else {
                     self.exit = true;
                 }
             }
         }
+    }
+
+    /// Two choices: signing out, adding an account and the saved ones are all in the picker.
+    fn show_library_failure(&mut self) {
+        let Some(error) = &self.library_failure else { return };
+        let items = vec![
+            (tr!("Try again", "Intentar de nuevo").to_owned(), Action::RetryLibrary),
+            (tr!("Use another account", "Usar otra cuenta").to_owned(), Action::PickAccount),
+        ];
+        let mut menu = Menu::problem(tr!("Your library didn't load", "Tu biblioteca no cargó"), error, items, Action::Exit);
+        menu.foot.0 = tr!("Back  Exit", "Atrás  Salir").into();
+        self.menu = Some(menu);
+        self.dirty = true;
     }
 
     fn session_progress(&mut self, progress: session::Progress, input: &mut InputCapture) {
@@ -622,7 +649,7 @@ impl App {
                 }
                 self.screen = Screen::Library;
                 self.menu = error.map(|message| {
-                    Menu::new(tr!("The session ended", "La sesión terminó"), lang::problem(&message), vec![("OK".into(), Action::CloseMenu)], Action::CloseMenu)
+                    Menu::problem(tr!("The session ended", "La sesión terminó"), &message, vec![("OK".into(), Action::CloseMenu)], Action::CloseMenu)
                 });
             }
         }
@@ -901,6 +928,7 @@ impl App {
                 }
                 self.screen = Screen::Starting(tr!("Loading sign-in options", "Cargando las opciones de inicio de sesión").into());
             }
+            Action::PickAccount => self.open_profiles(),
             Action::RetryLibrary => {
                 if let Some(commands) = &self.commands {
                     let _ = commands.send(account::Command::Retry);
@@ -927,6 +955,7 @@ impl App {
         self.user.clear();
         self.provider.clear();
         self.others.clear();
+        self.library_failure = None;
         self.regions.clear();
         self.library.clear();
         self.screen = Screen::Starting(status.into());
@@ -1241,6 +1270,9 @@ impl App {
         }
         let buttons_rel = h;
         h += menu.shown() as f32 * 84.0 + 32.0;
+        if menu.foot != Default::default() {
+            h += 34.0;
+        }
         let (x, y) = ((CANVAS_W - w) / 2.0, (CANVAS_H - h) / 2.0);
         MenuLayout { x, y, w, h, buttons_y: y + buttons_rel }
     }
@@ -1273,6 +1305,10 @@ impl App {
             let label = p.fit(label, 30.0, true, rect.w - 48.0);
             p.text(window, &label, rect.x + rect.w / 2.0, rect.y + 15.0, 30.0, if focused { ON_ACCENT } else { TEXT }, true, Align::Center);
         }
+        let (hint, code) = &menu.foot;
+        let y = layout.y + layout.h - 56.0;
+        p.text(window, &p.fit(code, 20.0, false, (layout.w - 96.0) * 0.6), layout.x + 48.0, y + 3.0, 20.0, FAINT, false, Align::Left);
+        p.text(window, hint, layout.x + layout.w - 48.0, y, 24.0, DIM, false, Align::Right);
     }
 }
 
@@ -1777,16 +1813,6 @@ fn provider_menu(
         Action::Exit
     };
     Menu::new(tr!("Choose how to sign in", "Elige cómo iniciar sesión"), message, items, back)
-}
-
-/// More saved accounts than this do not fit the menu.
-const SWITCH_SHOWN: usize = 4;
-
-fn switch_items(others: &[SavedAccount]) -> impl Iterator<Item = (String, Action)> + '_ {
-    others
-        .iter()
-        .take(SWITCH_SHOWN)
-        .map(|account| (trf!("Switch to {}", "Cambiar a {}", account.label()), Action::SwitchAccount(account.user_id.clone())))
 }
 
 fn leave_sign_in_menu() -> Menu {

@@ -81,28 +81,47 @@ macro_rules! trf {
 
 pub(crate) use {tr, trf};
 
-/// What went wrong, for a dialog. The services and the core only write English; in Spanish their
-/// text follows an explanation.
-pub fn problem(message: &str) -> String {
-    if current() == Language::English { message.to_owned() } else { explained(message) }
-}
-
-fn explained(message: &str) -> String {
-    const CAUSES: [(&[&str], &str); 10] = [
-        (&["sign-in was cancelled"], "Se canceló el inicio de sesión."),
-        (&["sign-in ended"], "El inicio de sesión no se completó."),
-        (&["none was found"], "GeForce NOW dice que hay una sesión abierta, pero no aparece. Espera un minuto e inténtalo de nuevo."),
-        (&["the session ended"], "GeForce NOW cerró la sesión."),
-        (&["timed out", "timeout"], "El servicio tardó demasiado en responder."),
-        (&["unauthorized", "expired"], "Tu inicio de sesión venció o no fue aceptado."),
-        (&["nvst", "stream engine", "rtsp"], "Se perdió la conexión con el juego."),
-        (&["decoder", "keyframe", "video"], "La TV dejó de mostrar el video."),
-        (&["request failed", "network", "dns", "error sending", "discovery failed", "fetch failed"], "No se pudo conectar con GeForce NOW. Revisa tu internet."),
-        (&["core process", "protocol error", "io error"], "Un componente de la app dejó de funcionar. Cierra la app y ábrela otra vez."),
+/// What went wrong and what to do about it, in a sentence. The error itself goes to the log, and
+/// [`problem_code`] to a corner of the window.
+pub fn problem(message: &str) -> &'static str {
+    const CAUSES: [(&[&str], &str, &str); 10] = [
+        (&["sign-in was cancelled"], "The sign-in was cancelled.", "Se canceló el inicio de sesión."),
+        (&["sign-in ended"], "The sign-in wasn't completed.", "El inicio de sesión no se completó."),
+        (
+            &["none was found"],
+            "GeForce NOW says a session is open, but it can't be found. Wait a minute and try again.",
+            "GeForce NOW dice que hay una sesión abierta, pero no aparece. Espera un minuto e inténtalo de nuevo.",
+        ),
+        (&["the session ended"], "GeForce NOW closed the session.", "GeForce NOW cerró la sesión."),
+        (&["timed out", "timeout"], "GeForce NOW took too long to answer.", "GeForce NOW tardó demasiado en responder."),
+        (&["unauthorized", "expired"], "Your sign-in has expired or wasn't accepted.", "Tu inicio de sesión venció o no fue aceptado."),
+        (&["nvst", "stream engine", "rtsp"], "The connection to the game was lost.", "Se perdió la conexión con el juego."),
+        (&["decoder", "keyframe", "video"], "The TV stopped showing the video.", "La TV dejó de mostrar el video."),
+        (
+            &["request failed", "network", "dns", "error sending", "discovery failed", "fetch failed"],
+            "GeForce NOW can't be reached. Check the TV's internet.",
+            "No hay conexión con GeForce NOW. Revisa el internet de la TV.",
+        ),
+        (
+            &["core process", "protocol error", "io error"],
+            "A part of the app stopped working. Close it and open it again.",
+            "Un componente de la app dejó de funcionar. Ciérrala y ábrela otra vez.",
+        ),
     ];
     let lower = message.to_lowercase();
-    let cause = CAUSES.iter().find(|(words, _)| words.iter().any(|word| lower.contains(word))).map_or("Algo salió mal.", |(_, text)| text);
-    format!("{cause} Detalle técnico: {message}")
+    let known = CAUSES.iter().find(|(words, ..)| words.iter().any(|word| lower.contains(word)));
+    match (known, current()) {
+        (Some((_, english, _)), Language::English) => english,
+        (Some((_, _, spanish)), Language::Spanish) => spanish,
+        (None, _) => tr!("Something unexpected happened.", "Pasó algo inesperado."),
+    }
+}
+
+/// The short code to quote when reporting `message` ("network_error"), or the message itself when it
+/// has none.
+pub fn problem_code(message: &str) -> &str {
+    let is_code = |part: &&str| part.contains('_') && part.bytes().all(|c| c.is_ascii_lowercase() || c == b'_');
+    message.split(": ").find(is_code).unwrap_or(message)
 }
 
 /// The language to ask for a game in. `offered` are the codes the service lists for it; none means
@@ -175,9 +194,10 @@ mod tests {
     }
 
     #[test]
-    fn problems_keep_the_original_text() {
-        let text = explained("catalog.library.list: request timed out");
-        assert!(text.starts_with("El servicio tardó") && text.ends_with("catalog.library.list: request timed out"));
-        assert!(explained("???").starts_with("Algo salió mal."));
+    fn problems_are_a_sentence_and_a_code() {
+        assert_eq!(problem("catalog.library.list: request timed out"), tr!("GeForce NOW took too long to answer.", "GeForce NOW tardó demasiado en responder."));
+        assert_eq!(problem("???"), tr!("Something unexpected happened.", "Pasó algo inesperado."));
+        assert_eq!(problem_code("catalog.library.list: network_error: Catalog query failed: error sending request"), "network_error");
+        assert_eq!(problem_code("catalog.library.list: request timed out"), "catalog.library.list: request timed out");
     }
 }

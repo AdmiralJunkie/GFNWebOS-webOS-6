@@ -110,7 +110,11 @@ impl App {
             (Nav::Down, Spot::Tile(_)) => profiles.focus = Spot::SignOut,
             (Nav::Up, Spot::SignOut) => profiles.focus = Spot::Tile(0),
             (Nav::Select, spot) => self.choose_profile(spot, &tiles),
-            (Nav::Back, _) => self.profiles = None,
+            (Nav::Back, _) => {
+                self.profiles = None;
+                // Back to the question it was opened from, if the library did not load.
+                self.show_library_failure();
+            }
             _ => {}
         }
     }
@@ -123,6 +127,9 @@ impl App {
                 Some(Kind::Add) => Action::AddAccount,
                 Some(Kind::Active) | None => {
                     self.profiles = None;
+                    if self.library_failure.is_some() {
+                        self.act(Action::RetryLibrary);
+                    }
                     return;
                 }
             },

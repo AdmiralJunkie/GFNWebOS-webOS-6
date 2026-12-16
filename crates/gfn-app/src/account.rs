@@ -265,6 +265,7 @@ fn run(
                 Ok(Command::Switch(user_id)) => {
                     send(Progress::Starting(tr!("Switching accounts", "Cambiando de cuenta").into()));
                     if let Err(error) = switch_account(&call, &user_id) {
+                        eprintln!("switching accounts: {error}");
                         notice = Some(trf!("Could not switch accounts. {}", "No se pudo cambiar de cuenta. {}", lang::problem(&error)));
                     }
                 }
@@ -282,6 +283,25 @@ fn run(
     }
 }
 
+/// A network that drops for a few seconds is common on Wi-Fi: how long to wait before asking again.
+const RETRY_AFTER: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(5)];
+
+/// [`Call`]s again when the network, rather than the service, is what failed.
+fn persistent(call: &Call<'_>, waits: &[Duration], retrying: &dyn Fn(), method: &str, params: Value, secs: u64) -> Result<Value, String> {
+    let mut waits = waits.iter();
+    loop {
+        let error = match call(method, params.clone(), secs) {
+            Ok(answer) => return Ok(answer),
+            Err(error) => error,
+        };
+        let passing = ["network_error", "timed out"].iter().any(|word| error.contains(word));
+        let Some(wait) = waits.next().filter(|_| passing) else { return Err(error) };
+        eprintln!("{error}; trying again in {wait:?}");
+        retrying();
+        std::thread::sleep(*wait);
+    }
+}
+
 /// Loads the library, then what only refines it. A library that does not load is not fatal: the
 /// user may have another account, or a provider their network cannot reach right now.
 fn show_library(call: &Call<'_>, send: &dyn Fn(Progress)) {
@@ -289,9 +309,12 @@ fn show_library(call: &Call<'_>, send: &dyn Fn(Progress)) {
     if let Err(error) = call("settings.set", json!({"key": "appLanguage", "value": lang::current().code()}), 10) {
         eprintln!("catalog language: {error}");
     }
-    match library(call) {
+    let retrying = || send(Progress::Starting(tr!("The connection is slow. Trying again", "La conexión está lenta. Intentando de nuevo").into()));
+    let patient = |method: &str, params: Value, secs: u64| persistent(call, &RETRY_AFTER, &retrying, method, params, secs);
+    match library(&patient) {
         Ok(games) => send(Progress::Library(games)),
         Err(error) => {
+            eprintln!("library: {error}");
             send(Progress::LibraryFailed(error));
             return;
         }
@@ -387,6 +410,11 @@ fn core_log(data_dir: &Path, echo: bool) -> Result<Box<dyn FnMut(&str) + Send>, 
     }))
 }
 
+fn sign_in_problem(error: &str) -> String {
+    eprintln!("sign-in: {error}");
+    lang::problem(error).to_owned()
+}
+
 type Call<'a> = dyn Fn(&str, Value, u64) -> Result<Value, String> + 'a;
 
 fn signed_in_session(call: &Call<'_>, quit: &AtomicBool, send: &dyn Fn(Progress)) -> Result<Value, String> {
@@ -414,7 +442,7 @@ fn sign_in(call: &Call<'_>, quit: &AtomicBool, send: &dyn Fn(Progress), adding: 
                 match switch_account(call, &user_id) {
                     Ok(session) if !session["session"].is_null() => return Ok(Some(session)),
                     Ok(_) => problem = Some(tr!("That account's sign-in has expired. Sign in again.", "El inicio de sesión de esa cuenta venció. Inicia sesión otra vez.").to_owned()),
-                    Err(error) => problem = Some(error),
+                    Err(error) => problem = Some(sign_in_problem(&error)),
                 }
                 ask = true;
                 continue;
@@ -425,7 +453,7 @@ fn sign_in(call: &Call<'_>, quit: &AtomicBool, send: &dyn Fn(Progress), adding: 
             Ok(Some(session)) => return Ok(Some(session)),
             Ok(None) => {}
             Err(error) if quit.load(Ordering::Relaxed) => return Err(error),
-            Err(error) => problem = Some(error),
+            Err(error) => problem = Some(sign_in_problem(&error)),
         }
         ask = true;
     }
@@ -832,6 +860,22 @@ mod tests {
         ]);
         let others = saved_accounts(&core(nvidia_only(), "ready", saved), Some("u1"));
         assert_eq!(others, [SavedAccount { user_id: "u2".into(), name: "Account".into(), provider: "NVIDIA".into() }]);
+    }
+
+    #[test]
+    fn only_a_passing_network_failure_is_tried_again() {
+        let run = |error: &str, failures: u32| {
+            let (calls, told) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+            let call = |_: &str, _: Value, _: u64| {
+                calls.set(calls.get() + 1);
+                if calls.get() <= failures { Err(error.to_owned()) } else { Ok(json!("page")) }
+            };
+            let result = persistent(&call, &[Duration::ZERO; 2], &|| told.set(told.get() + 1), "m", json!({}), 1);
+            (result.is_ok(), calls.get(), told.get())
+        };
+        assert_eq!(run("m: network_error: error sending request", 1), (true, 2, 1));
+        assert_eq!(run("m: request timed out", 9), (false, 3, 2));
+        assert_eq!(run("m: http_unauthorized: no", 9), (false, 1, 0));
     }
 
     #[test]

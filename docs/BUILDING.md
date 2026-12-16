@@ -101,7 +101,7 @@ cargo run -p gfn-app --features sim
 | `update`, `notes` | The library with a new version out, its notes |
 | `installing`, `failed-update` | An update downloading, and one that failed |
 | `manual-update` | The notes on a TV that doesn't let the app install updates |
-| `error` | An error |
+| `error`, `library-failed` | An error, a library that didn't load |
 
 Options:
 
