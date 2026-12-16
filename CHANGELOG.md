@@ -12,10 +12,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-16
+
 ### English
 
 #### Changed
-- About 8 ms less lag, and half the processor use while playing: the TV's own hardware now decrypts the video.
+- Less lag (about 8 ms on an LG UM7400) and half the processor use while playing: the TV's hardware now decrypts the video.
 - Short losses on the Wi-Fi are repaired without a pause, for about 10% more data. Longer ones recover sooner.
 - GFNwebOS has its own logo, sharp on the TV's home screen.
 - Every account in "Who's playing?" shows its e-mail address the same way, with the domain below.
@@ -30,7 +32,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Español
 
 #### Cambios
-- Unos 8 ms menos de retraso y la mitad de uso del procesador al jugar: ahora el hardware de la TV descifra el video.
+- Menos retraso (unos 8 ms en una LG UM7400) y la mitad de uso del procesador al jugar: ahora el hardware de la TV descifra el video.
 - Las pérdidas cortas en el Wi-Fi se reparan sin pausas, con cerca de un 10 % más de datos. Las más largas se recuperan antes.
 - GFNwebOS tiene su propio logo, nítido en la pantalla de inicio de la TV.
 - Todas las cuentas de "¿Quién va a jugar?" muestran su correo igual, con el dominio debajo.
@@ -128,6 +130,7 @@ La primera versión de GFNwebOS.
 - Tirones cada medio segundo por Wi-Fi: la búsqueda de Wi-Fi Direct se pausa durante el juego.
 - Tiempos de cuadro parejos para el decodificador cuando los cuadros llegan desiguales por Wi-Fi.
 
-[Unreleased]: https://github.com/Maurxp/GFNwebOS/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Maurxp/GFNwebOS/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Maurxp/GFNwebOS/releases/tag/v1.0.0
