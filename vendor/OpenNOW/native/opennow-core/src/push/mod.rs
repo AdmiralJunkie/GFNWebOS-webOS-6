@@ -6,7 +6,6 @@ mod protocol;
 mod registration;
 mod store;
 mod transport;
-mod vendor_default;
 
 pub use config::{
     FILE_NAME as PUSH_CONFIG_FILE, PushConfig, load_for_provider as push_config_for_provider,
@@ -23,7 +22,6 @@ pub use registration::{
     pns_unregister,
 };
 pub use store::{PushStateStore, RegistrationStore};
-pub use vendor_default::config_for_provider as bundled_push_config;
 
 pub const EVENT_NAME: &str = crate::push::event::EVENT_NAME;
 pub use transport::{

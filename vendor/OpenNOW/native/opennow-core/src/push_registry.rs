@@ -2,7 +2,7 @@ use crate::gfn::GfnService;
 use opennow_core::push::{
     GfnTokenSource, PUSH_EVENT_NAME, PushConfig, PushError, PushOwner, PushOwnerConfig,
     PushOwnerDeps, PushScope, PushSink, RegistrationStore, ReqwestPushHttp, ScopeSource,
-    TlsPushTransportFactory, bundled_push_config, push_config_for_provider, push_event_payload,
+    TlsPushTransportFactory, push_config_for_provider, push_event_payload,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -17,9 +17,10 @@ pub struct DesiredPush {
 pub fn desired_push(data_dir: &Path, scope: &PushScope, device_id: &str) -> Option<DesiredPush> {
     let config = match push_config_for_provider(data_dir, &scope.provider_id, device_id.to_owned())
     {
-        PushConfig::Absent => bundled_push_config(&scope.provider_id, device_id.to_owned()),
         PushConfig::Configured(config) => *config,
-        PushConfig::Suppressed => return None,
+        // gfn-webos: OpenNOW falls back to NVIDIA's own push service here, with the public
+        // identity of its web client. The app has no use for those events.
+        PushConfig::Absent | PushConfig::Suppressed => return None,
     };
     if config.endpoints.pns.is_empty() || config.endpoints.pns_client_id.is_empty() {
         return None;
@@ -526,30 +527,6 @@ mod tests {
     }
 
     #[test]
-    fn desired_push_uses_the_bundled_default_without_an_override() {
-        let dir = empty_dir("bundled-default");
-        let desired = desired_push(&dir, &scope(), "device").expect("the bundled default applies");
-        assert_eq!(desired.config.provider_id, "nvidia");
-        assert_eq!(desired.config.device_id, "device");
-        assert!(!desired.config.endpoints.pns.is_empty());
-        assert!(!desired.config.endpoints.pns_client_id.is_empty());
-        assert!(!desired.config.identity.api_key.is_empty());
-        assert!(
-            dir.read_dir().unwrap().next().is_none(),
-            "the bundled default must never write to the data directory"
-        );
-        let mut other_provider = scope();
-        other_provider.provider_id = "alliance".into();
-        let switched = desired_push(&dir, &other_provider, "device")
-            .expect("the bundled default follows the authenticated provider");
-        assert_eq!(switched.config.provider_id, "alliance");
-        assert_eq!(
-            desired.config.identity, switched.config.identity,
-            "the bundled public identity is provider independent"
-        );
-    }
-
-    #[test]
     fn desired_push_config_changes_with_device_and_configuration() {
         let dir = config_dir("key");
         let first = desired_push(&dir, &scope(), "device").unwrap();
@@ -628,19 +605,19 @@ mod tests {
 
     #[test]
     fn registry_stays_inactive_without_an_authenticated_scope() {
-        let mut harness = harness(empty_dir("no-auth"), true);
+        let mut harness = harness(config_dir("no-auth"), true);
         *harness.scope.lock().unwrap() = None;
         harness.registry.reconcile().unwrap();
         assert!(
             harness.registry.owner.is_none(),
-            "the bundled default must not activate while signed out"
+            "nothing must activate while signed out"
         );
         assert_eq!(harness.factories.load(Ordering::SeqCst), 0);
         *harness.scope.lock().unwrap() = Some(scope());
         harness.registry.reconcile().unwrap();
         assert!(
             harness.registry.owner.is_some(),
-            "signing in must activate the bundled default"
+            "signing in must activate the configuration"
         );
         *harness.scope.lock().unwrap() = None;
         harness.registry.reconcile().unwrap();
@@ -650,26 +627,16 @@ mod tests {
     }
 
     #[test]
-    fn registry_activates_the_bundled_default_without_an_override_file() {
-        let mut harness = harness(empty_dir("bundled-activation"), true);
+    fn registry_does_nothing_without_a_configuration() {
+        let mut harness = harness(empty_dir("no-configuration"), true);
         harness.registry.reconcile().unwrap();
-        let config = harness
-            .registry
-            .owner
-            .as_ref()
-            .expect("the bundled default must activate the owner")
-            .config()
-            .0;
-        assert_eq!(config.provider_id, "nvidia");
-        assert!(!config.identity.api_key.is_empty());
-        assert!(!config.endpoints.pns.is_empty());
-        assert_eq!(harness.factories.load(Ordering::SeqCst), 1);
-        harness.connect.release();
+        assert!(harness.registry.owner.is_none());
+        assert_eq!(harness.factories.load(Ordering::SeqCst), 0);
         harness.registry.stop();
     }
 
     #[test]
-    fn registry_prefers_an_explicit_override_over_the_bundled_default() {
+    fn registry_activates_a_configuration() {
         let mut harness = harness(config_dir("override-wins"), true);
         harness.registry.reconcile().unwrap();
         let config = harness
@@ -712,7 +679,7 @@ mod tests {
         .unwrap();
         assert!(
             desired_push(&dir, &scope(), "device").is_none(),
-            "a dangling override link must suppress the bundled default"
+            "a dangling override link must not activate anything"
         );
     }
 
@@ -732,7 +699,7 @@ mod tests {
             receiver
                 .recv_timeout(Duration::from_secs(2))
                 .expect("a non-regular override entry must not block reconciliation"),
-            "a non-regular override must suppress the bundled default without a writer"
+            "a non-regular override must return without a writer"
         );
     }
 
@@ -748,40 +715,9 @@ mod tests {
         harness.registry.reconcile().unwrap();
         assert!(
             harness.registry.owner.is_none(),
-            "an explicit disable must not fall back to the bundled default"
+            "an explicit disable must be respected"
         );
         assert_eq!(harness.factories.load(Ordering::SeqCst), 0);
-        harness.registry.stop();
-    }
-
-    #[test]
-    fn registry_binds_the_bundled_default_to_the_authenticated_provider() {
-        let mut harness = harness(empty_dir("provider-change"), true);
-        harness.registry.reconcile().unwrap();
-        assert_eq!(
-            harness
-                .registry
-                .owner
-                .as_ref()
-                .unwrap()
-                .config()
-                .0
-                .provider_id,
-            "nvidia"
-        );
-        let mut switched = scope();
-        switched.provider_id = "alliance".into();
-        switched.generation = 4;
-        *harness.scope.lock().unwrap() = Some(switched);
-        harness.registry.reconcile().unwrap();
-        let config = harness.registry.owner.as_ref().unwrap().config().0;
-        assert_eq!(config.provider_id, "alliance");
-        assert_eq!(
-            harness.factories.load(Ordering::SeqCst),
-            1,
-            "a provider change must reuse the single owner"
-        );
-        harness.connect.release();
         harness.registry.stop();
     }
 
