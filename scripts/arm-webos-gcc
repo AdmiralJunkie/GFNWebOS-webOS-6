@@ -12,11 +12,15 @@ gcc=("$sdk/bin/arm-webos-linux-gnueabi-gcc" --sysroot="$sdk/arm-webos-linux-gnue
 # Its -mfloat-abi=soft likewise turns every float op into a libgcc call (Opus decode alone cost a
 # quarter of a core); softfp + NEON is the SDK's own default and keeps the soft calling convention
 # Rust's arm-unknown-linux-gnueabi objects use, so both still link together.
+# GFN_ARMV8_CRYPTO marks a file whose code only runs once the processor is known to have those
+# instructions.
 args=()
+cpu=(-march=armv7-a -mcpu=cortex-a9 -mfpu=neon-fp16)
 for arg in "$@"; do
+    [[ "$arg" == -DGFN_ARMV8_CRYPTO ]] && cpu=(-march=armv8-a+crypto -mfpu=crypto-neon-fp-armv8)
     [[ "$arg" == -march=* || "$arg" == -mcpu=* || "$arg" == -mfloat-abi=* || "$arg" == -mfpu=* ]] || args+=("$arg")
 done
-set -- "${args[@]}" -march=armv7-a -mcpu=cortex-a9 -mfloat-abi=softfp -mfpu=neon-fp16
+set -- "${args[@]}" "${cpu[@]}" -mfloat-abi=softfp
 
 linking_executable=1
 has_output=0

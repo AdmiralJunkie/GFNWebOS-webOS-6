@@ -1316,6 +1316,7 @@ name = "opennow-streamer-transport"
 version = "0.2.0"
 dependencies = [
  "aes",
+ "cc",
  "crc32fast",
  "ctr",
  "getrandom 0.3.4",

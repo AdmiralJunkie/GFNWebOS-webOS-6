@@ -40,6 +40,7 @@ use str0m::stats::CandidatePairStats;
 use str0m::{Candidate, Event, IceCreds, Input, Output, Rtc, RtcConfig};
 
 use super::frame_stage_timing::FrameStageTimingsAccumulator;
+use super::gcm::HardwareGcm;
 use super::nvst_bandwidth::{BandwidthEstimator, PacketBandwidthSample};
 use super::nvst_control::{
     DEFAULT_FRAME_TIME_US, FRAME_ACK_PAYLOAD_LEN, FRAME_PACING_INTERVAL, MAX_NACK_PACKET_COUNT,
@@ -2339,6 +2340,7 @@ enum RtpPacketOrigin {
 #[derive(Clone)]
 struct SrtpReceiver {
     cipher: SrtpCipher,
+    hardware: Option<HardwareGcm>,
     replay: ReplayWindow,
 }
 
@@ -2423,6 +2425,7 @@ impl SrtpReceiver {
             },
         };
         Self {
+            hardware: hardware_gcm(&cipher),
             cipher,
             replay: ReplayWindow::default(),
         }
@@ -2444,6 +2447,7 @@ impl SrtpReceiver {
                 encryption_key,
                 session_salt,
                 *authentication_tag_len,
+                self.hardware.as_ref(),
             )?,
             SrtpCipher::AeadAes256Gcm {
                 encryption_key,
@@ -2456,6 +2460,7 @@ impl SrtpReceiver {
                 encryption_key,
                 session_salt,
                 *authentication_tag_len,
+                self.hardware.as_ref(),
             )?,
             SrtpCipher::AesCm128HmacSha1 {
                 encryption_key,
@@ -2502,6 +2507,30 @@ impl SrtpReceiver {
     }
 }
 
+/// gfn-webos: the processor's own AES for this key, if it has it and agrees with the software.
+fn hardware_gcm(cipher: &SrtpCipher) -> Option<HardwareGcm> {
+    let key: &[u8] = match cipher {
+        SrtpCipher::AeadAes128Gcm { encryption_key, .. } => encryption_key,
+        SrtpCipher::AeadAes256Gcm { encryption_key, .. } => encryption_key,
+        SrtpCipher::AesCm128HmacSha1 { .. } | SrtpCipher::AesCm256HmacSha1 { .. } => return None,
+    };
+    let hardware = HardwareGcm::new(key, |hardware| {
+        hardware_gcm_agrees(hardware, key, &[0x80; 28], &[0xa5; 203])
+    });
+    eprintln!("NVST video decryption: {}", if hardware.is_some() { "hardware" } else { "software" });
+    hardware
+}
+
+fn hardware_gcm_agrees(hardware: &HardwareGcm, key: &[u8], aad: &[u8], data: &[u8]) -> bool {
+    let iv = [0x5a; 12];
+    let (expected_tag, mut ctr) = aes_gcm_tag_and_ctr(key, &iv, aad, data);
+    let mut expected = data.to_vec();
+    ctr.apply_keystream(&mut expected);
+    let mut opened = data.to_vec();
+    let tag = hardware.open(&iv, aad, &mut opened);
+    tag == expected_tag && opened == expected
+}
+
 /// AES-GCM with a truncated tag. `aes-gcm` 0.10 only seals 12–16 byte tags;
 /// NVIDIA's Mjolnir path uses the 8-byte `aes_gcm_*_8_auth` libsrtp policy.
 fn unprotect_aes_gcm(
@@ -2511,6 +2540,7 @@ fn unprotect_aes_gcm(
     encryption_key: &[u8],
     session_salt: &[u8; 12],
     tag_len: usize,
+    hardware: Option<&HardwareGcm>,
 ) -> Result<Vec<u8>, NvstDropReason> {
     let ciphertext_end =
         datagram
@@ -2528,6 +2558,14 @@ fn unprotect_aes_gcm(
     let aad = &datagram[..header.payload_offset];
     let ciphertext = &datagram[header.payload_offset..ciphertext_end];
     let received_tag = &datagram[ciphertext_end..];
+    if let Some(hardware) = hardware {
+        let mut plaintext = datagram[..ciphertext_end].to_vec();
+        let expected_tag = hardware.open(&iv, aad, &mut plaintext[header.payload_offset..]);
+        if expected_tag[..tag_len].ct_eq(received_tag).unwrap_u8() != 1 {
+            return Err(NvstDropReason::AuthenticationFailed);
+        }
+        return Ok(plaintext);
+    }
     let (expected_tag, mut ctr) = aes_gcm_tag_and_ctr(encryption_key, &iv, aad, ciphertext);
     if expected_tag[..tag_len].ct_eq(received_tag).unwrap_u8() != 1 {
         return Err(NvstDropReason::AuthenticationFailed);
@@ -9938,6 +9976,27 @@ mod tests {
         ));
     }
 
+    /// Only says something on a processor with the instructions: run it on the TV.
+    #[test]
+    fn hardware_gcm_agrees_with_the_software_at_every_length() {
+        let aad: Vec<u8> = (0..40).map(|i: u8| i.wrapping_mul(7)).collect();
+        let data: Vec<u8> = (0..1500_u32).map(|i| (i * 31 + 5) as u8).collect();
+        for key in [&[0x3c_u8; 16][..], &data[..16], &data[..32], &[0xff; 32][..]] {
+            let Some(hardware) = HardwareGcm::new(key, |_| true) else {
+                return;
+            };
+            for length in (0..300).chain(1380..1500) {
+                for aad_length in [0, 12, 28, 40] {
+                    assert!(
+                        hardware_gcm_agrees(&hardware, key, &aad[..aad_length], &data[..length]),
+                        "{length} bytes, {aad_length} of header, {}-byte key",
+                        key.len()
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn srtp_aead_aes_256_gcm_rfc_known_answer_unprotects_and_rejects_tampering_and_replay() {
         let session_key =
@@ -9951,6 +10010,7 @@ mod tests {
                 session_salt,
                 authentication_tag_len: SRTP_AEAD_AES_GCM_TAG_LEN,
             },
+            hardware: None,
             replay: ReplayWindow::default(),
         };
         let protected = hex_bytes(
@@ -9974,6 +10034,7 @@ mod tests {
                 session_salt,
                 authentication_tag_len: SRTP_AEAD_AES_GCM_TAG_LEN,
             },
+            hardware: None,
             replay: ReplayWindow::default(),
         };
         assert!(matches!(
@@ -9998,6 +10059,7 @@ mod tests {
                 session_salt,
                 authentication_tag_len: SRTP_AEAD_AES_GCM_TAG_LEN,
             },
+            hardware: None,
             replay: ReplayWindow::default(),
         };
         let protected = hex_bytes(
@@ -10021,6 +10083,7 @@ mod tests {
                 session_salt,
                 authentication_tag_len: SRTP_AEAD_AES_GCM_TAG_LEN,
             },
+            hardware: None,
             replay: ReplayWindow::default(),
         };
         assert!(matches!(

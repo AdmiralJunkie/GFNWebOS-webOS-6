@@ -6,6 +6,7 @@ use str0m::crypto::from_feature_flags;
 use thiserror::Error;
 
 mod frame_stage_timing;
+mod gcm;
 pub mod nvst;
 mod nvst_bandwidth;
 mod nvst_budget;
