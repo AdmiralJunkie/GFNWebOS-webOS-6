@@ -10,6 +10,7 @@ use gfn_starfish::pacing::Pacer;
 use gfn_starfish::{Event, FeedResult, LoadPayload, OpenConfig, Rect, StarfishVideo, VideoCodec};
 use opennow_streamer_platform_webos::{EncodedFrame, MediaStreamConfig, MediaVideoCodec};
 
+use crate::refresh::Refresh;
 use crate::{Decoded, DecoderFactory, VideoDecoder};
 
 /// Frames remembered for the log when the picture stops.
@@ -40,6 +41,8 @@ struct StarfishDecoder {
     recent: VecDeque<Remembered>,
     recording: bool,
     opened: Instant,
+    /// Only for H.265: the same pictures in H.264 stay clean.
+    refresh: Option<Refresh>,
     presented: u64,
     stats: Stats,
     /// This second's plane-lag samples (start, sum, count), published for the stats overlay.
@@ -230,7 +233,13 @@ impl VideoDecoder for StarfishDecoder {
             return Err(error);
         }
         match result {
-            FeedResult::Accepted => self.check_shown(),
+            FeedResult::Accepted => {
+                let stale = self.refresh.as_mut().is_some_and(|refresh| refresh.due(frame.keyframe, started));
+                match self.check_shown()? {
+                    Decoded::Accepted if stale => Ok(Decoded::Stale),
+                    decoded => Ok(decoded),
+                }
+            }
             FeedResult::BufferFull => Ok(Decoded::Skipped),
             FeedResult::Error => Err("Feed rejected the access unit".into()),
         }
@@ -266,6 +275,7 @@ pub fn decoder_factory(app_id: String, display: Rect) -> Arc<DecoderFactory> {
             recent: VecDeque::with_capacity(REMEMBERED),
             recording: std::path::Path::new(RECORD_FILE).exists(),
             opened: Instant::now(),
+            refresh: (codec == VideoCodec::H265).then(|| Refresh::new(Instant::now())),
             presented: 0,
             stats: Stats::new(),
             lag_window: (Instant::now(), 0, 0),

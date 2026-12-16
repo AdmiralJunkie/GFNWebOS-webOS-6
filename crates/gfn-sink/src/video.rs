@@ -306,9 +306,11 @@ fn run(
                 shared.lock().awaiting_keyframe = true;
                 shared.request_keyframe(&frame.mid, "decoder buffer full");
             }
-            Ok(decoded @ (Decoded::Accepted | Decoded::Stuck)) => {
-                if decoded == Decoded::Stuck {
-                    shared.request_keyframe(&frame.mid, "no picture shown");
+            Ok(decoded @ (Decoded::Accepted | Decoded::Stuck | Decoded::Stale)) => {
+                match decoded {
+                    Decoded::Stuck => shared.request_keyframe(&frame.mid, "no picture shown"),
+                    Decoded::Stale => shared.request_keyframe(&frame.mid, "picture refresh"),
+                    _ => {}
                 }
                 let _ = shared.feedback.send(MediaFeedback::VideoFrameAccepted {
                     frame_index: frame.frame_index,

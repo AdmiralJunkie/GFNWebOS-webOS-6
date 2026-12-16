@@ -11,6 +11,8 @@ mod audio;
 #[cfg(unix)]
 #[cfg_attr(not(all(target_os = "linux", target_arch = "arm")), allow(dead_code))]
 pub mod ndl;
+#[cfg_attr(not(all(target_os = "linux", target_arch = "arm")), allow(dead_code))]
+mod refresh;
 mod video;
 #[cfg(feature = "sim-video")]
 pub mod sim;
@@ -79,6 +81,9 @@ pub enum Decoded {
     /// The decoder took the access unit but has stopped showing pictures; a keyframe may start it
     /// again.
     Stuck,
+    /// The decoder took the access unit, and a keyframe is due to clear the errors that have added
+    /// up in its picture.
+    Stale,
 }
 
 /// A decoder driven by the video thread. `decode` must not block for long: the queue in front of
