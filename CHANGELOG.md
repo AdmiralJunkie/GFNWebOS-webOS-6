@@ -12,6 +12,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-16
+
+### English
+
+#### Changed
+- If the connection to the server is lost, the app tries to return to your game by itself instead of ending it.
+- Bluetooth controllers you have already paired connect again by themselves: just switch them on with the app open.
+
+#### Fixed
+- A network failure of an instant no longer ends the game.
+- Some controllers, such as the Xbox One's, had to be paired again every time the TV was switched off.
+- Connecting a controller from the Controllers screen no longer clashes with a search under way.
+
+### Español
+
+#### Cambios
+- Si se pierde la conexión con el servidor, la app intenta volver sola a tu partida en vez de cerrarla.
+- Los mandos Bluetooth que ya emparejaste vuelven a conectarse solos: basta con encenderlos con la app abierta.
+
+#### Correcciones
+- Un fallo de red de un instante ya no cierra el juego.
+- Algunos mandos, como el de Xbox One, había que emparejarlos de nuevo cada vez que se apagaba la TV.
+- Conectar un mando desde la pantalla Controles ya no choca con una búsqueda en curso.
+
 ## [1.2.1] - 2026-12-16
 
 ### English
@@ -142,7 +166,8 @@ La primera versión de GFNwebOS.
 - Tirones cada medio segundo por Wi-Fi: la búsqueda de Wi-Fi Direct se pausa durante el juego.
 - Tiempos de cuadro parejos para el decodificador cuando los cuadros llegan desiguales por Wi-Fi.
 
-[Unreleased]: https://github.com/Maurxp/GFNwebOS/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/Maurxp/GFNwebOS/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/Maurxp/GFNwebOS/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.0.0...v1.1.0
