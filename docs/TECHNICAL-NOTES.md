@@ -15,6 +15,7 @@ and by comparing screen captures.
 - [Wi-Fi](#wi-fi)
 - [Lost packets](#lost-packets)
 - [Losing the connection](#losing-the-connection)
+- [Xbox controllers over Bluetooth](#xbox-controllers-over-bluetooth)
 - [Reference frames](#reference-frames)
 - [Storage and updates](#storage-and-updates)
 - [Verifying a fix](#verifying-a-fix)
@@ -217,6 +218,39 @@ answer is for a session ended from another device. The app takes it for final th
 
 Cutting the route to the server on purpose showed a second way to lose a game: one send that failed
 ended the stream at once. While the network is away a failed send now counts as a lost packet.
+
+## Xbox controllers over Bluetooth
+
+A paired Xbox One controller (model 1708) didn't connect when it was switched on, only after forgetting
+it and pairing it again: "Failed to connect with remote device".
+
+- **The app's part.** It calls paired controllers every 15 s, for those that wait to be called. An Xbox
+  controller calls the TV itself, and while it is off each call keeps the TV's side "connecting" for about
+  22 s of every 31. The app no longer calls Xbox controllers on its own.
+- **The TV's part.** After the TV has been switched off, a paired controller calls it, is recognised and
+  encrypts the link, and then nothing happens until it gives up 14 s later.
+  [xPads](https://github.com/notpixxl/xpads-webos) reports the same. The TV's own Bluetooth trace
+  (`adapter/internal/setTrace`) shows why: the controller announces three pages of features, the stack
+  (Bluedroid) knows of two, drops the answer (`btm_read_remote_ext_features_complete page=3 unknown`) and
+  holds the connection until it has the features. Pairing teaches it what it needs by another way, but only
+  in memory, so it lasts until the TV is switched off.
+- **The way round.** The stack does go on when the TV's chip turns the question down (status `0x0c`), and
+  the chip does that while the link closes. So every 4 s the app closes the link and asks, through
+  `adapter/internal/sendHciCommand`: HCI Disconnect, then Read Remote Extended Features. The controller
+  calls again by itself half a second later and is let in, 1.3 s in all when measured. The TV then
+  remembers it until it is switched off, and the app stops once the controller has connected.
+- **The page asked for matters.** It has to be one no controller has (255). The chip answers the real ones
+  from memory in 0.5 ms, even while the link closes: 98 such questions over two closing links were all
+  answered. For page 255 it has to ask the controller, 4 to 9 ms.
+- **What it assumes.** The service doesn't tell whether there is a link, so the app acts without knowing;
+  without one nothing goes on the air. The link number is the one the UM7400's chip gives: 50, plus one for
+  each other classic Bluetooth device connected, and only 50 has been seen. If another device is lost right
+  after, the app stops doing it.
+- **Never ask in bulk.** Forty questions at once made the TV restart its Bluetooth service.
+- **What didn't help.** Calling the controller, making the TV visible, and `device/setState` with `trusted`,
+  which is refused: "not supported by the stack or device".
+- **Another computer.** An Xbox One controller remembers one Bluetooth host. Paired with a PC it forgets the
+  TV, and has to be forgotten and paired there again.
 
 ## Reference frames
 

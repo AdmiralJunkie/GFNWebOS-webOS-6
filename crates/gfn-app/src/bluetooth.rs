@@ -24,6 +24,16 @@ const GIVE_UP_AFTER: Duration = Duration::from_secs(30);
 /// Paired controllers that are off are retried this often while no stream runs: a controller
 /// switched on later may wait for the TV to connect to it rather than connect itself.
 const RECONNECT_EVERY: Duration = Duration::from_secs(15);
+/// How often a paired Xbox controller that has not connected yet is unblocked ([`Worker::unblock`]).
+/// It gives up some 14 seconds after it is switched on.
+const UNBLOCK_EVERY: Duration = Duration::from_secs(4);
+/// Another device lost this soon after may have been cut off by it.
+const UNBLOCK_BLAMED_FOR: Duration = Duration::from_secs(2);
+/// A page of features no controller has. The TV's chip answers the real ones from memory, even while
+/// the link closes; for this one it would have to ask the controller.
+const UNKNOWN_PAGE: u32 = 255;
+/// The number the TV's chip gives the first classic Bluetooth link.
+const FIRST_LINK: u32 = 50;
 /// Housekeeping cadence while something is in flight (a search, a pairing, a scripted reply).
 const TICK: Duration = Duration::from_millis(50);
 /// Otherwise nothing changes between replies but the reconnect timer, so the worker mostly sleeps.
@@ -185,6 +195,8 @@ struct Known {
     paired: bool,
     connected: bool,
     class: u32,
+    /// Holds a classic Bluetooth link, with any profile.
+    linked: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,6 +220,7 @@ enum Purpose {
     Status,
     Pair(String),
     Connect(String),
+    Unblock,
     /// One reply, then retire the call; a failure is shown on `address` when there is one.
     Once { address: Option<String>, what: &'static str },
 }
@@ -224,6 +237,11 @@ struct Worker {
     searching: Option<Instant>,
     streaming: bool,
     last_reconnect: Instant,
+    last_unblock: Instant,
+    /// The service takes the questions of [`Worker::unblock`].
+    can_unblock: bool,
+    /// Connected at some point since the app opened: the TV knows them until it is switched off.
+    seen_connected: HashSet<String>,
 }
 
 impl Worker {
@@ -244,6 +262,9 @@ impl Worker {
             searching: None,
             streaming: false,
             last_reconnect: Instant::now(),
+            last_unblock: Instant::now(),
+            can_unblock: true,
+            seen_connected: HashSet::new(),
         }
     }
 
@@ -274,7 +295,18 @@ impl Worker {
                 let call = self.call("adapter/pair", json!({ "address": address, "subscribe": true }), Purpose::Pair(address.clone()));
                 self.ops.insert(address, Op { kind: OpKind::Pairing, call, since: Instant::now(), quiet: false });
             }
-            Command::Connect(address) => self.connect(address, false),
+            Command::Connect(address) => {
+                self.stop_searching();
+                match self.ops.get_mut(&address) {
+                    // The service refuses a second attempt while one is under way.
+                    Some(op) if op.kind == OpKind::Connecting => {
+                        op.quiet = false;
+                        op.since = Instant::now();
+                        self.failures.remove(&address);
+                    }
+                    _ => self.connect(address, false),
+                }
+            }
             Command::Disconnect(address) => {
                 self.failures.remove(&address);
                 self.once("hid/disconnect", Some(&address), "disconnect");
@@ -334,7 +366,9 @@ impl Worker {
             }
             Purpose::Status => {
                 if let Some(devices) = payload["devices"].as_array() {
-                    self.known = devices.iter().filter_map(known).collect();
+                    let before = std::mem::replace(&mut self.known, devices.iter().filter_map(known).collect());
+                    self.check_unblock(&before);
+                    self.seen_connected.extend(self.known.iter().filter(|k| k.connected).map(|k| k.address.clone()));
                     self.settle();
                 }
             }
@@ -345,6 +379,12 @@ impl Worker {
                     self.fail(&address, error_text(payload));
                 } else if !ok {
                     self.retire(reply.call);
+                }
+            }
+            Purpose::Unblock => {
+                self.retire(reply.call);
+                if !ok && std::mem::take(&mut self.can_unblock) {
+                    eprintln!("bluetooth: can't unblock Xbox controllers: {}", error_text(payload));
                 }
             }
             Purpose::Once { address, what } => {
@@ -456,12 +496,54 @@ impl Worker {
             let idle: Vec<String> = self
                 .known
                 .iter()
-                .filter(|k| k.paired && !k.connected && self.is_controller(k) && !self.ops.contains_key(&k.address))
+                .filter(|k| k.paired && !k.connected && self.is_controller(k) && !connects_by_itself(&k.name))
+                .filter(|k| !self.ops.contains_key(&k.address))
                 .map(|k| k.address.clone())
                 .collect();
             for address in idle {
                 self.connect(address, true);
             }
+        }
+        // Not while the user pairs or connects something: its link could be the one that is closed.
+        let by_hand = self.ops.values().any(|op| !op.quiet);
+        if self.can_unblock && !by_hand && now - self.last_unblock >= UNBLOCK_EVERY {
+            let waiting = |k: &Known| k.paired && !k.connected && connects_by_itself(&k.name) && !self.seen_connected.contains(&k.address);
+            if self.known.iter().any(waiting) {
+                self.last_unblock = now;
+                self.unblock();
+            }
+        }
+    }
+
+    /// Lets in an Xbox controller that calls the TV for the first time since the TV was switched on.
+    ///
+    /// The controller announces three pages of features. The TV's Bluetooth stack knows of two, drops
+    /// the answer and holds the connection until it has the features, which is for ever. It does go on
+    /// with what it has when its chip turns the question down, and the chip does that while the link
+    /// closes. So close the link and ask (HCI Disconnect, then Read Remote Extended Features): the
+    /// controller calls again by itself half a second later, and the TV lets it in until it is switched
+    /// off. The service doesn't tell whether there is such a link; without one nothing goes on the air.
+    ///
+    /// Never ask many times at once: forty questions made the TV restart its Bluetooth.
+    fn unblock(&mut self) {
+        let link = FIRST_LINK + self.known.iter().filter(|k| k.linked).count() as u32;
+        let remote_user_ended = 0x13;
+        for (command, parameters) in [
+            (6, json!([link, 0, remote_user_ended])),
+            (28, json!([link, 0, UNKNOWN_PAGE])),
+            (28, json!([link, 0, UNKNOWN_PAGE])),
+        ] {
+            let payload = json!({ "ogf": 1, "ocf": command, "parameters": parameters });
+            self.call("adapter/internal/sendHciCommand", payload, Purpose::Unblock);
+        }
+    }
+
+    /// The link's number is a guess. If another device was lost right after, it was a wrong one: stop.
+    fn check_unblock(&mut self, before: &[Known]) {
+        let linked = |devices: &[Known], address: &str| devices.iter().any(|k| k.linked && k.address == address);
+        let lost = before.iter().any(|k| k.linked && !connects_by_itself(&k.name) && !linked(&self.known, &k.address));
+        if lost && self.last_unblock.elapsed() < UNBLOCK_BLAMED_FOR && std::mem::take(&mut self.can_unblock) {
+            eprintln!("bluetooth: another device was lost while unblocking an Xbox controller; not doing it again");
         }
     }
 
@@ -499,11 +581,13 @@ impl Worker {
 
 fn known(device: &Value) -> Option<Known> {
     let address = device["address"].as_str()?.to_owned();
-    let connected = device["connectedProfiles"].as_array().is_some_and(|p| p.iter().any(|p| p == "hid"));
+    let profiles = device["connectedProfiles"].as_array();
+    let connected = profiles.is_some_and(|p| p.iter().any(|p| p == "hid"));
     Some(Known {
         name: device["name"].as_str().unwrap_or_default().to_owned(),
         paired: device["paired"].as_bool().unwrap_or(false),
         connected,
+        linked: profiles.is_some_and(|p| !p.is_empty()) && device["typeOfDevice"] != "ble",
         class: device["classOfDevice"].as_u64().unwrap_or(0) as u32,
         address,
     })
@@ -529,6 +613,12 @@ fn looks_like_controller(class: u32, name: &str) -> bool {
     ["controller", "gamepad", "xbox", "8bitdo", "dualsense", "dualshock", "joy-con", "stadia"]
         .iter()
         .any(|word| name.contains(word))
+}
+
+/// An Xbox controller calls the TV when it is switched on and never answers a call. Calling it keeps
+/// the TV's side busy some 22 of every 31 seconds on the UM7400, where its own call goes unanswered.
+fn connects_by_itself(name: &str) -> bool {
+    name.to_lowercase().contains("xbox")
 }
 
 #[cfg(any(test, feature = "sim"))]
@@ -783,6 +873,88 @@ mod tests {
         assert_eq!(status_of(&worker.snapshot(), "8BitDo Pro 2"), Some(Status::Paired));
         worker.housekeep(Instant::now() + RECONNECT_EVERY * 2 + GIVE_UP_AFTER * 2);
         assert_eq!(status_of(&worker.snapshot(), "8BitDo Pro 2"), Some(Status::Paired));
+    }
+
+    #[test]
+    fn an_xbox_controller_is_left_to_connect_by_itself() {
+        let (mut worker, _replies) = worker();
+        let off = |address: &str, name: &str| Known { address: address.into(), name: name.into(), paired: true, connected: false, class: 0x00_2508, linked: false };
+        worker.known = vec![off("X", "Xbox Wireless Controller"), off("P", "8BitDo Pro 2")];
+        worker.housekeep(Instant::now() + RECONNECT_EVERY * 2);
+        assert!(!worker.ops.contains_key("X") && worker.ops["P"].quiet);
+        worker.command(Command::Connect("X".into()));
+        assert!(!worker.ops["X"].quiet, "but it is called when the user asks");
+    }
+
+    fn device(address: &str, name: &str, connected: bool) -> Known {
+        Known { address: address.into(), name: name.into(), paired: true, connected, class: 0x00_2508, linked: connected }
+    }
+
+    #[test]
+    fn an_xbox_controller_is_unblocked_until_it_has_connected_once() {
+        let (mut worker, _replies) = worker();
+        let mut now = Instant::now();
+        let mut unblocks = |worker: &mut Worker| {
+            now += UNBLOCK_EVERY;
+            worker.calls.clear();
+            worker.housekeep(now);
+            worker.calls.values().any(|p| matches!(p, Purpose::Unblock))
+        };
+        assert!(!unblocks(&mut worker), "no Xbox controller is paired");
+        worker.known = vec![device("X", "Xbox Wireless Controller", false), device("N", "New", false)];
+        assert!(unblocks(&mut worker));
+        worker.command(Command::Streaming(true));
+        assert!(unblocks(&mut worker), "also while playing");
+        worker.command(Command::Connect("N".into()));
+        assert!(!unblocks(&mut worker), "the user is connecting something");
+        worker.ops.clear();
+        assert!(unblocks(&mut worker));
+
+        let status = worker.call("device/getStatus", json!({}), Purpose::Status);
+        let device = |profiles: Value| json!({ "devices": [{ "address": "X", "name": "Xbox Wireless Controller", "paired": true, "connectedProfiles": profiles }] });
+        worker.reply(Reply { call: status, payload: device(json!(["hid"])) });
+        worker.reply(Reply { call: status, payload: device(json!([])) });
+        assert!(!worker.known[0].connected);
+        assert!(!unblocks(&mut worker), "the TV remembers it now");
+    }
+
+    #[test]
+    fn unblocking_stops_if_it_cuts_off_another_device() {
+        let (mut worker, _replies) = worker();
+        let (xbox, speaker) = (device("X", "Xbox Wireless Controller", true), device("S", "Speaker", true));
+        worker.last_unblock = Instant::now();
+        worker.known = vec![device("S", "Speaker", true)];
+        worker.check_unblock(&[xbox]);
+        assert!(worker.can_unblock, "the controller itself may go");
+        worker.known.clear();
+        worker.last_unblock = Instant::now() - UNBLOCK_BLAMED_FOR;
+        worker.check_unblock(std::slice::from_ref(&speaker));
+        assert!(worker.can_unblock, "a speaker switched off later is not to blame on this");
+        worker.last_unblock = Instant::now();
+        worker.check_unblock(&[speaker]);
+        assert!(!worker.can_unblock);
+    }
+
+    #[test]
+    fn a_service_without_the_question_is_not_asked_again() {
+        let (mut worker, _replies) = worker();
+        worker.unblock();
+        let call = *worker.calls.iter().find(|(_, p)| matches!(p, Purpose::Unblock)).unwrap().0;
+        worker.reply(Reply { call, payload: json!({ "returnValue": false, "errorText": "Unknown method" }) });
+        assert!(!worker.can_unblock);
+    }
+
+    #[test]
+    fn connecting_by_hand_takes_over_the_attempt_under_way() {
+        let (mut worker, replies) = worker();
+        until(&mut worker, &replies, |s| !s.paired.is_empty());
+        worker.command(Command::Open);
+        worker.housekeep(Instant::now() + RECONNECT_EVERY * 2);
+        let address = "AA:00:00:00:00:03";
+        let call = worker.ops[address].call;
+        worker.command(Command::Connect(address.into()));
+        assert_eq!((worker.ops[address].call, worker.ops[address].quiet), (call, false));
+        assert!(!worker.snapshot().searching, "the search would compete for the radio");
     }
 
     #[test]
