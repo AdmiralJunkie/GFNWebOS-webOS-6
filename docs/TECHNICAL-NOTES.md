@@ -14,6 +14,7 @@ and by comparing screen captures.
 - [Latency](#latency)
 - [Wi-Fi](#wi-fi)
 - [Lost packets](#lost-packets)
+- [Losing the connection](#losing-the-connection)
 - [Reference frames](#reference-frames)
 - [Storage and updates](#storage-and-updates)
 - [Verifying a fix](#verifying-a-fix)
@@ -180,6 +181,42 @@ takes it from `vqos[0].bllFec.minRequiredFecPackets` and `repairMinPercent`, eve
 The app asks for 15%, and for at least 6 packets with each frame from about 26 Mbps at 60 fps, fewer
 below that. Of 99 recorded losses, 47 were of up to 6 packets and 21 of up to 2. With 6 packets
 dropped on purpose every 2.5 s, 14 of 15 bursts went by without a pause. It costs about 10% more data.
+
+## Losing the connection
+
+In Resident Evil 4, 74 minutes into a session, the server stopped sending: not one packet more, while
+the TV's network and NVIDIA's session service still answered. Why isn't known. The engine waited 8 s,
+asked for a keyframe on the same connection, waited 8 s more and gave up, and the app then released the
+seat, which closed the game.
+
+The game goes on in the cloud for a while after its stream is lost, some five minutes by NVIDIA's user
+guide. So once the engine has given up, the app takes the same seat up again (`session.claim`, then a new
+stream) instead of releasing it. It never asks for a new one.
+
+It asks little on purpose, so as not to look like a client that hammers the service. The engine first
+gives a silent connection its 16 s, with no request at all; one that closed is replaced at once. Then the
+seat is asked for at most three times, after 2, 4 and 8 s (OpenNOW's own app allows eight), and the count
+starts again only once a stream has lasted a minute. Attempts that never left the TV because it has no
+network don't count; those go on for 2 minutes. It stops at once if the service says the session is over
+or the user presses Back.
+
+A first version asked at 8 s of silence and then every 2 s. In a 12 s cut the seat was granted but the new
+stream got no picture, and every later request was answered with a 500.
+
+Tried on the TV with Resident Evil 4:
+
+| Cut | What happened |
+|---|---|
+| Game server unreachable for 12 s | The old connection closed when the network came back; the same game went on |
+| No internet for 25 s, right after the one above | Lost: the service answered `410 Gone`, `SESSION_TERMINATED_BY_ANOTHER_CLIENT` |
+| No internet for 25 s, in a new session | The same game went on, 10 s or less after the internet came back |
+| No internet for 25 s, again in that session | The same |
+
+Each return took one request that reached the service. The one that failed isn't explained; by its name, the
+answer is for a session ended from another device. The app takes it for final the first time.
+
+Cutting the route to the server on purpose showed a second way to lose a game: one send that failed
+ended the stream at once. While the network is away a failed send now counts as a lost packet.
 
 ## Reference frames
 

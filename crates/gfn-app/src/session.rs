@@ -20,6 +20,17 @@ use crate::settings::StreamSettings;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(1500);
 const ENGINE_PROTOCOL_VERSION: u64 = 7;
+const SECOND: Duration = if cfg!(test) { Duration::from_millis(1) } else { Duration::from_secs(1) };
+/// How long to wait before each time a lost seat is asked for, and so how many times: NVIDIA's service
+/// should see what its own clients do, not a client that insists (OpenNOW's app asks up to 8 times).
+const RESUME_AFTER: [u32; 3] = [2, 4, 8];
+/// A seat asked for is given this long to be ready.
+const RESUME_WITHIN: u32 = 60;
+/// Without a network no request leaves the TV: how often to see whether it is back, and for how long.
+const OFFLINE_RETRY: u32 = 5;
+const OFFLINE_FOR: u32 = 120;
+/// A stream that lasted this long starts the count of `RESUME_AFTER` again.
+const STEADY: Duration = Duration::from_secs(60);
 
 #[derive(Debug)]
 pub enum Progress {
@@ -35,6 +46,8 @@ pub enum Progress {
     Stats(Stats),
     /// The controller's Guide button: the user wants the stream menu.
     MenuRequested,
+    /// The stream stopped arriving; the seat is being taken up again. `Started` or `Ended` follows.
+    Lost,
     Ended(Option<String>),
 }
 
@@ -211,16 +224,41 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
     };
     let mut seat = Seat { call: &call, release: &release, session: created["session"].clone(), stopped: false };
 
-    let Some(ready_session) = seat.wait_until_ready(quit, send)? else { return seat.stop() };
-    send(Progress::Status(tr!("Connecting", "Conectando").into()));
+    let Some(mut ready_session) = seat.wait_until_ready(quit, send, None)? else { return seat.stop() };
     let _quiet = if crate::TV { gfn_luna::wifi::Quiet::start() } else { None };
-    let prepared = call("streamer.prepare", json!({"session": ready_session, "runtimeCapabilities": capabilities}), 15)?;
-    let context = &prepared["context"];
-    send(Progress::Profile(Profile::from_context(context)));
-    engine_call(&mut engine, json!({"type": "start", "context": prepared["context"], "microphoneEnabled": false}))?;
-    send(Progress::Started);
-
-    let outcome = pump_engine(&engine_events, quit, send);
+    // Times the seat was asked for since a stream last held.
+    let mut asked = 0;
+    let outcome = loop {
+        send(Progress::Status(tr!("Connecting", "Conectando").into()));
+        let prepared = call("streamer.prepare", json!({"session": ready_session, "runtimeCapabilities": capabilities}), 15)?;
+        send(Progress::Profile(Profile::from_context(&prepared["context"])));
+        let started = engine_call(&mut engine, json!({"type": "start", "context": prepared["context"], "microphoneEnabled": false}));
+        let began = Instant::now();
+        let error = match started {
+            Ok(_) => {
+                send(Progress::Started);
+                match pump_engine(&engine_events, quit, send) {
+                    Stream::Over(outcome) => break outcome,
+                    Stream::Lost(error) => error,
+                }
+            }
+            Err(error) if asked == 0 => return Err(error),
+            Err(error) => error,
+        };
+        eprintln!("stream lost after {:?}: {error}", began.elapsed());
+        if began.elapsed() >= STEADY {
+            asked = 0;
+        }
+        send(Progress::Lost);
+        let _ = engine_call(&mut engine, json!({"type": "stop", "reason": "lost"}));
+        // What the stopped stream still had to say would end the next one.
+        while engine_events.try_recv().is_ok() {}
+        match seat.resume(error, &mut asked, quit, send) {
+            Ok(Some(session)) => ready_session = session,
+            Ok(None) => break Ok(()),
+            Err(error) => break Err(error),
+        }
+    };
     let _ = engine_call(&mut engine, json!({"type": "stop", "reason": "user"}));
     let stopped = seat.stop();
     let _ = engine.handle(command(json!({"type": "shutdown"}))?);
@@ -328,7 +366,42 @@ impl Seat<'_> {
         self.session["sessionId"].as_str().unwrap_or("?")
     }
 
-    fn wait_until_ready(&mut self, quit: &AtomicBool, send: &Report<'_>) -> Result<Option<Value>, String> {
+    /// Takes the seat up again after its stream was lost to `error`; `None` when the user gave up.
+    /// The game goes on in the cloud meanwhile, for some five minutes by NVIDIA's user guide.
+    fn resume(&mut self, mut error: String, asked: &mut usize, quit: &AtomicBool, send: &Report<'_>) -> Result<Option<Value>, String> {
+        let offline_until = Instant::now() + SECOND * OFFLINE_FOR;
+        let mut wait = None;
+        loop {
+            let Some(after) = RESUME_AFTER.get(*asked) else { return Err(error) };
+            if sleep_unless_quit(SECOND * wait.take().unwrap_or(*after), quit) {
+                return Ok(None);
+            }
+            let params = json!({"sessionId": self.id(), "streamingBaseUrl": self.session["streamingBaseUrl"]});
+            let resumed = (self.call)("session.claim", params, 35).and_then(|claimed| {
+                self.session = claimed["session"].clone();
+                self.wait_until_ready(quit, send, Some(Instant::now() + SECOND * RESUME_WITHIN))
+            });
+            error = match resumed {
+                Ok(session) => {
+                    *asked += 1;
+                    return Ok(session);
+                }
+                Err(_) if quit.load(Ordering::Relaxed) => return Ok(None),
+                Err(error) => error,
+            };
+            eprintln!("resuming the session: {error}");
+            if is_over(&error) {
+                return Err(error);
+            }
+            if error.contains("network_error") && Instant::now() < offline_until {
+                wait = Some(OFFLINE_RETRY);
+            } else {
+                *asked += 1;
+            }
+        }
+    }
+
+    fn wait_until_ready(&mut self, quit: &AtomicBool, send: &Report<'_>, until: Option<Instant>) -> Result<Option<Value>, String> {
         let mut last_queue = None;
         loop {
             let status = self.session["status"].as_i64().unwrap_or(0);
@@ -339,6 +412,9 @@ impl Seat<'_> {
             }
             // A claimed seat keeps its old status until a poll confirms the resume.
             let resuming = self.session["resumePending"] == true;
+            if until.is_some() {
+                eprintln!("resume: status={status} pending={resuming} server={}", self.session["serverIp"]);
+            }
             match status {
                 2 | 3 if queue <= 0 && !resuming => return Ok(Some(self.session.clone())),
                 7.. => return Err(format!("The session ended (status {status}): {}", self.session["error"])),
@@ -348,6 +424,9 @@ impl Seat<'_> {
                 }
                 _ => {}
             }
+            if until.is_some_and(|until| Instant::now() >= until) {
+                return Err("Resuming the session timed out".into());
+            }
             if sleep_unless_quit(POLL_INTERVAL, quit) {
                 return Ok(None);
             }
@@ -356,6 +435,10 @@ impl Seat<'_> {
                 json!({"sessionId": self.id(), "streamingBaseUrl": self.session["streamingBaseUrl"]}),
                 30,
             )?;
+            // The service no longer knows it; the old answer is kept to release the seat with.
+            if polled["session"].is_null() {
+                return Err(format!("The session ended: {}", polled["termination"]));
+            }
             self.session = polled["session"].clone();
         }
     }
@@ -377,28 +460,50 @@ impl Drop for Seat<'_> {
     }
 }
 
-fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, send: &Report<'_>) -> Result<(), String> {
+/// Whether the service says there is no seat left to take up.
+fn is_over(error: &str) -> bool {
+    ["The session ended", "session_not_found", "no longer resumable", "410 Gone", "SESSION_TERMINATED"].iter().any(|said| error.contains(said))
+}
+
+enum Stream {
+    Over(Result<(), String>),
+    /// Nothing arrives from the server any more, though nobody ended the session.
+    Lost(String),
+}
+
+/// The engine gives a silent connection 16 s to come back before it says so, which is enough for a
+/// short cut to end without asking NVIDIA for anything; a connection that closed is told at once.
+fn lost(event: &Value) -> Option<String> {
+    let code = event["code"].as_str().unwrap_or_default();
+    let lost = event["type"] == "error" && matches!(code, "nvst-recovery-exhausted" | "nvst-recovery-failed" | "nvst-transport-stopped");
+    lost.then(|| event["message"].as_str().unwrap_or_default().to_owned())
+}
+
+fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, send: &Report<'_>) -> Stream {
     loop {
         if quit.load(Ordering::Relaxed) {
-            return Ok(());
+            return Stream::Over(Ok(()));
         }
         let event = match events.recv_timeout(Duration::from_millis(100)) {
             Ok(event) => event,
             Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => return Err("The stream engine stopped unexpectedly".into()),
+            Err(RecvTimeoutError::Disconnected) => return Stream::Over(Err("The stream engine stopped unexpectedly".into())),
         };
+        if let Some(error) = lost(&event) {
+            return Stream::Lost(error);
+        }
         match event["type"].as_str().unwrap_or("") {
             "status" => {
                 if event["event"] == "first-frame" {
                     send(Progress::FirstFrame);
                 }
                 if event["status"] == "stopped" {
-                    return Ok(());
+                    return Stream::Over(Ok(()));
                 }
             }
             "overlay-request" => send(Progress::MenuRequested),
             "telemetry" => send(Progress::Stats(Stats::from_telemetry(&event))),
-            "error" => return Err(format!("{}", event["message"].as_str().unwrap_or("stream error"))),
+            "error" => return Stream::Over(Err(event["message"].as_str().unwrap_or("stream error").to_owned())),
             _ => {}
         }
     }
@@ -430,7 +535,7 @@ pub fn sleep_unless_quit(duration: Duration, quit: &AtomicBool) -> bool {
         if quit.load(Ordering::Relaxed) {
             return true;
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(until.saturating_duration_since(Instant::now()).min(Duration::from_millis(100)));
     }
     quit.load(Ordering::Relaxed)
 }
@@ -463,6 +568,60 @@ mod tests {
                 hdr: false,
             }
         );
+    }
+
+    #[test]
+    fn only_a_connection_the_engine_gave_up_on_is_a_lost_stream() {
+        let event = |kind: &str, code: &str| json!({"type": kind, "code": code, "message": "m"});
+        assert_eq!(lost(&event("error", "nvst-recovery-exhausted")).as_deref(), Some("m"));
+        assert!(lost(&event("error", "media-consumer-closed")).is_none());
+        assert!(lost(&event("log", "nvst-recovery-exhausted")).is_none());
+    }
+
+    /// Resumes a seat against a service that answers the nth claim with `claim(n)`, and returns the
+    /// outcome, the number of claims and the count of those that reached the service.
+    fn resumed(claim: impl Fn(usize) -> Result<Value, String>) -> (Result<Option<Value>, String>, usize, usize) {
+        let claims = std::cell::Cell::new(0);
+        let call = |method: &str, params: Value, _: u64| {
+            assert_eq!(params["sessionId"], "seat");
+            match method {
+                "session.claim" => {
+                    claims.set(claims.get() + 1);
+                    claim(claims.get())
+                }
+                _ => Ok(json!({"session": {"sessionId": "seat", "status": 2, "resumePending": false, "fresh": true}})),
+            }
+        };
+        let mut seat = Seat { call: &call, release: &call, session: json!({"sessionId": "seat"}), stopped: true };
+        let mut asked = 0;
+        let outcome = seat.resume("lost".into(), &mut asked, &AtomicBool::new(false), &|_| {});
+        (outcome, claims.get(), asked)
+    }
+
+    #[test]
+    fn a_lost_seat_is_claimed_once_the_network_is_back() {
+        let (outcome, claims, asked) = resumed(|n| match n {
+            1..=4 => Err("session.claim: network_error: unreachable".to_owned()),
+            _ => Ok(json!({"session": {"sessionId": "seat", "status": 3, "resumePending": true}})),
+        });
+        assert_eq!(outcome.unwrap().unwrap()["fresh"], true, "the old status is not taken for readiness");
+        assert_eq!((claims, asked), (5, 1), "what never left the TV doesn't count");
+    }
+
+    #[test]
+    fn a_service_that_refuses_is_not_insisted_on() {
+        let (outcome, claims, _) = resumed(|_| Err("session.claim: upstream_error: 500".to_owned()));
+        assert!(outcome.unwrap_err().contains("500"));
+        assert_eq!(claims, RESUME_AFTER.len());
+        for over in [
+            Ok(json!({"session": {"sessionId": "seat", "status": 7, "error": null}})),
+            Err("session.claim: session_not_found: gone".to_owned()),
+            Err("session.claim: upstream_error: Session polling failed (410 Gone): SESSION_TERMINATED_BY_ANOTHER_CLIENT CA8C0028".to_owned()),
+        ] {
+            let (outcome, claims, _) = resumed(|_| over.clone());
+            assert!(outcome.is_err());
+            assert_eq!(claims, 1);
+        }
     }
 
     #[test]

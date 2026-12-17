@@ -248,6 +248,8 @@ pub struct App {
     quitting: bool,
     exit: bool,
     video_reset: bool,
+    /// The title of the game last launched.
+    playing: String,
     mouse: (f32, f32),
     stick: (i8, i8),
     clock: Instant,
@@ -310,6 +312,7 @@ impl App {
             quitting: false,
             exit: false,
             video_reset: false,
+            playing: String::new(),
             mouse: (-1.0, -1.0),
             stick: (0, 0),
             clock: Instant::now(),
@@ -633,6 +636,18 @@ impl App {
                 if self.stream_has_input() {
                     self.open_stream_menu(input);
                 }
+            }
+            Progress::Lost => {
+                self.stats = None;
+                self.menu = None;
+                self.close_keyboard();
+                self.video_reset = true;
+                input.release();
+                self.screen = Screen::Launching {
+                    title: self.playing.clone(),
+                    status: tr!("The connection was lost. Returning to your game", "Se perdió la conexión. Volviendo a tu partida").into(),
+                    queue: None,
+                };
             }
             Progress::Ended(error) => {
                 self.bluetooth.send(Command::Streaming(false));
@@ -992,6 +1007,7 @@ impl App {
         };
         println!("launching {} ({} variant {})", game.title, variant.store, variant.id);
         self.session = Some(session::start(core, self.runtime.clone(), launch, self.updates.clone()));
+        self.playing = game.title.clone();
         self.screen = Screen::Launching { title: game.title.clone(), status: tr!("Starting", "Iniciando").into(), queue: None };
     }
 
