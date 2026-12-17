@@ -125,10 +125,12 @@ with sample data. Game names and artwork belong to their owners, see the
 - Robust playback: the decoder is reopened after another app took the screen, when a game changes
   resolution or from HDR to SDR, and when frames stop arriving. Short packet losses are repaired
   without a pause.
+- If the internet drops for a moment, the app goes back to the same game by itself when it can.
 
 ### Input
 - **Bluetooth controllers** paired from the app's Controllers screen (some LG TVs, such as the C9,
-  won't pair a game controller from their own menu). Tested with a DualSense.
+  won't pair a game controller from their own menu). Pair one once, and it connects again when you
+  switch it on with the app open. Tested with a DualSense and an Xbox One controller.
 - **In-game menu**: Back on the remote, or the PS/Xbox button on the controller.
 - **Mouse mode**: pick "Use as a mouse" in the in-game menu. The stick or the remote's arrows
   move the pointer, A clicks, B right-clicks, the right stick scrolls.

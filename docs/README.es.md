@@ -125,10 +125,12 @@ con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus du
 - Reproducción robusta: el decodificador se reabre tras volver de otra app, cuando un juego cambia de
   resolución o de HDR a SDR, y cuando dejan de llegar cuadros. Las pérdidas cortas de paquetes se
   reparan sin pausas.
+- Si el internet se cae un momento, la app vuelve sola a la misma partida cuando es posible.
 
 ### Controles
 - **Mandos Bluetooth** emparejados desde la pantalla Controles de la app (algunos televisores LG, como el
-  C9, no emparejan mandos desde su propio menú). Probado con un DualSense.
+  C9, no emparejan mandos desde su propio menú). Se empareja una vez y vuelve a conectarse al encenderlo
+  con la app abierta. Probado con un DualSense y un mando de Xbox One.
 - **Menú en el juego**: Atrás en el control remoto, o el botón PS/Xbox del mando.
 - **Modo mouse**: elige "Usar como ratón" en el menú del juego. La palanca o las flechas del control
   mueven el puntero, A hace clic, B clic derecho, la palanca derecha desplaza.
