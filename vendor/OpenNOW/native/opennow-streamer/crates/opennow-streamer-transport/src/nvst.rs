@@ -5586,6 +5586,26 @@ fn udp_icmp_port_unreachable(error: &std::io::Error) -> bool {
     error.kind() == std::io::ErrorKind::ConnectionReset
 }
 
+/// Whether a send failed only because the network is away for the moment, as when Wi-Fi changes
+/// access point. The datagram is lost like any other; if the network stays away, the receive
+/// timeout ends the stream.
+fn udp_send_is_lost(error: &std::io::Error) -> bool {
+    #[cfg(target_os = "linux")]
+    const AWAY: [i32; 6] = [
+        11,  // EAGAIN
+        99,  // EADDRNOTAVAIL
+        100, // ENETDOWN
+        101, // ENETUNREACH
+        105, // ENOBUFS
+        113, // EHOSTUNREACH
+    ];
+    #[cfg(target_os = "linux")]
+    if error.raw_os_error().is_some_and(|code| AWAY.contains(&code)) {
+        return true;
+    }
+    udp_icmp_port_unreachable(error)
+}
+
 fn udp_receive_is_idle(error: &std::io::Error) -> bool {
     matches!(
         error.kind(),
@@ -6791,7 +6811,7 @@ fn run_nvst_webrtc_bundle(
                         let ice = build_stun_binding_request(credentials, &ice_tid);
                         ice_bytes = ice.len();
                         if let Err(error) = socket.send_to(&ice, bundle_peer) {
-                            if udp_icmp_port_unreachable(&error) {
+                            if udp_send_is_lost(&error) {
                                 continue;
                             }
                             eprintln!("NVST ICE send failed: {error}");
@@ -6811,7 +6831,7 @@ fn run_nvst_webrtc_bundle(
                 );
                 let sent_at = Instant::now();
                 if let Err(error) = socket.send_to(&natt, bundle_peer) {
-                    if !udp_icmp_port_unreachable(&error) {
+                    if !udp_send_is_lost(&error) {
                         eprintln!("NVST NATT send failed: {error}");
                         forward_optional(&event_sender, receiver.stop());
                         break 'bundle;
@@ -7068,7 +7088,7 @@ fn run_nvst_webrtc_bundle(
                         );
                     }
                     if let Err(error) = socket.send_to(&transmit.contents, bundle_peer) {
-                        if udp_icmp_port_unreachable(&error) {
+                        if udp_send_is_lost(&error) {
                             continue;
                         }
                         if peek_rtp_ssrc(&transmit.contents) == Some(1) {
@@ -7391,7 +7411,7 @@ fn run_nvst_webrtc_bundle(
                     }
                     if datagram[..length] == *b"PING" {
                         if let Err(error) = socket.send_to(b"PONG", source)
-                            && !udp_icmp_port_unreachable(&error)
+                            && !udp_send_is_lost(&error)
                         {
                             eprintln!("NVST PONG send failed: {error}");
                             forward_optional(&event_sender, receiver.stop());
@@ -7584,7 +7604,7 @@ fn run_nvst_udp_receiver(
                 );
                 let sent_at = Instant::now();
                 if let Err(error) = socket.send_to(&ping, receiver.config.video_peer) {
-                    if !udp_icmp_port_unreachable(&error) {
+                    if !udp_send_is_lost(&error) {
                         log_udp_error("video-natt-send", local_port, &error);
                         eprintln!("NVST NATT send failed: {error}");
                         forward_optional(&event_sender, receiver.stop());
@@ -7598,7 +7618,7 @@ fn run_nvst_udp_receiver(
                 if let Err(error) =
                     socket.send_to(&receiver.config.ping_payload, receiver.config.video_peer)
                 {
-                    if !udp_icmp_port_unreachable(&error) {
+                    if !udp_send_is_lost(&error) {
                         log_udp_error("video-ping-send", local_port, &error);
                         eprintln!("NVST ping send failed: {error}");
                         forward_optional(&event_sender, receiver.stop());
@@ -7655,7 +7675,7 @@ fn run_nvst_udp_receiver(
                             peer_seen = true;
                             if let Some(response) = response
                                 && let Err(error) = socket.send_to(&response, source)
-                                && !udp_icmp_port_unreachable(&error)
+                                && !udp_send_is_lost(&error)
                             {
                                 eprintln!("NVST STUN response send failed: {error}");
                                 forward_optional(&event_sender, receiver.stop());
@@ -7713,7 +7733,7 @@ fn run_nvst_udp_receiver(
         let now = Instant::now();
         if let Some(report) = receiver.poll_receiver_report(now) {
             if let Err(error) = socket.send_to(&report, receiver.config.video_peer) {
-                if !udp_icmp_port_unreachable(&error) {
+                if !udp_send_is_lost(&error) {
                     eprintln!("NVST receiver report send failed: {error}");
                     forward_optional(&event_sender, receiver.stop());
                     return;
@@ -9478,6 +9498,16 @@ mod tests {
             std::io::ErrorKind::TimedOut,
             "timeout",
         )));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_send_while_the_network_is_away_does_not_end_the_stream() {
+        for away in [100, 101, 113] {
+            assert!(udp_send_is_lost(&std::io::Error::from_raw_os_error(away)));
+        }
+        let closed_socket = std::io::Error::from_raw_os_error(9);
+        assert!(!udp_send_is_lost(&closed_socket));
     }
 
     #[cfg(windows)]
