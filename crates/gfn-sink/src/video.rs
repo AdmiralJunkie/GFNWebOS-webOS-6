@@ -5,7 +5,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use opennow_streamer_platform_webos::{EncodedFrame, MediaFeedback, MediaStreamConfig, PushOutcome};
+use opennow_streamer_platform_webos::{EncodedFrame, MediaCodec, MediaFeedback, MediaStreamConfig, PushOutcome};
 
 use crate::{Decoded, DecoderFactory, VideoDecoder};
 
@@ -226,6 +226,8 @@ fn run(
     let mut opened = Instant::now();
     // Since when the decoder has refused every frame.
     let mut refusing: Option<Instant> = None;
+    // The sequence header last described in the log (crate::headers), to say it again only when it changes.
+    let mut header: Option<String> = None;
     loop {
         let (frame, queued_at) = {
             let mut state = shared.lock();
@@ -250,6 +252,13 @@ fn run(
                 state = shared.wake.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
             }
         };
+        if frame.keyframe && matches!(frame.codec, MediaCodec::H264 | MediaCodec::H265) {
+            let described = crate::headers::describe(frame.codec == MediaCodec::H265, &frame.data);
+            if described.is_some() && described != header {
+                eprintln!("video: {}", described.as_deref().unwrap_or_default());
+                header = described;
+            }
+        }
         if crate::backgrounded() {
             if decoder.take().is_some() {
                 eprintln!("video: app in background, {backend} decoder closed");
@@ -356,7 +365,7 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opennow_streamer_platform_webos::{MediaCodec, MediaFeedback};
+    use opennow_streamer_platform_webos::MediaFeedback;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::mpsc::Receiver;
     use std::time::Duration;

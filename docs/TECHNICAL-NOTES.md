@@ -138,6 +138,15 @@ choice there. None of the load payload's options brings H.265 below 50 ms: turni
 a larger buffer, unpaced feeding, pausing at decode and turning off low delay were all tried, and
 `LIVE` contents add about 1.2 s.
 
+An OLED48A16LA (webOS 6.6, MStar decoder) shows the same split over 5 GHz Wi-Fi: about 50–60 ms for
+H.265 once settled, about 100–150 ms for H.264 and about 120–130 ms for AV1, with a 6–10 ms ping, so
+the difference is the decoder's, not the network's. A decoder may hold frames back when the stream's
+sequence header doesn't promise that pictures never need reordering (H.264's VUI
+`bitstream_restriction`, H.265's `sps_max_dec_pic_buffering` and `sps_max_num_reorder_pics`), and
+Moonlight rewrites the H.264 header for some decoders for that reason. To see what NVIDIA's streams
+carry, the app logs the header at the first keyframe and whenever it changes (`video: H.264 SPS …`,
+`crates/gfn-sink/src/headers.rs`).
+
 Before that, every video packet has to be decrypted (AES-256-GCM), and in software that took 259 µs
 each on the UM7400: 76% of a core, and about 10 ms for a frame of 40 packets. The processor has
 instructions for it (`aes pmull` in `/proc/cpuinfo`), but the Rust libraries only use them in 64-bit

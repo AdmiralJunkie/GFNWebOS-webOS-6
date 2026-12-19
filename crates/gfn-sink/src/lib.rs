@@ -8,6 +8,7 @@
 //! session must be driven entirely by the thread that loaded it.
 
 mod audio;
+mod headers;
 #[cfg(unix)]
 #[cfg_attr(not(all(target_os = "linux", target_arch = "arm")), allow(dead_code))]
 pub mod ndl;
