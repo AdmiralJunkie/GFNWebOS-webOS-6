@@ -2,10 +2,12 @@
 //!
 //! Only the TV has a bus; elsewhere [`Bus::open`] fails and callers fall back or go without.
 
+pub mod picture;
 pub mod wifi;
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
 use std::sync::{Mutex, OnceLock};
 
 use serde_json::Value;
@@ -53,6 +55,26 @@ impl Bus {
 
     pub fn cancel(&self, call: u64) {
         sys::cancel(call);
+    }
+}
+
+/// One call that answers once, made on a bus connection the process keeps for such calls (a
+/// process has few bus users to give out). An answer without `"returnValue": true` is an error.
+pub(crate) fn request(uri: &str, payload: &Value, timeout: Duration) -> Result<Value, String> {
+    static CONNECTION: OnceLock<Result<Mutex<(Bus, Receiver<Reply>)>, String>> = OnceLock::new();
+    let connection = CONNECTION.get_or_init(|| {
+        let (replies_tx, replies) = channel();
+        Bus::open(replies_tx).map(|bus| Mutex::new((bus, replies)))
+    });
+    let connection = connection.as_ref().map_err(Clone::clone)?.lock().unwrap_or_else(|e| e.into_inner());
+    let (bus, replies) = &*connection;
+    let id = bus.call(uri, payload);
+    loop {
+        let reply = replies.recv_timeout(timeout).map_err(|_| "no answer".to_owned())?;
+        if reply.call != id {
+            continue;
+        }
+        return if reply.payload["returnValue"] == true { Ok(reply.payload) } else { Err(reply.payload.to_string()) };
     }
 }
 

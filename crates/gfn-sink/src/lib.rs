@@ -59,6 +59,22 @@ pub fn use_ndl() -> bool {
     USE_NDL.load(Ordering::Relaxed)
 }
 
+static HDR_LISTENER: std::sync::Mutex<Option<fn(bool)>> = std::sync::Mutex::new(None);
+
+/// Told whether the picture on screen is HDR: once as a pipeline starts, then at every change.
+/// It runs on the video thread, so it must return at once.
+pub fn set_hdr_listener(listener: Option<fn(bool)>) {
+    *HDR_LISTENER.lock().unwrap_or_else(|e| e.into_inner()) = listener;
+}
+
+#[cfg_attr(not(all(target_os = "linux", target_arch = "arm")), allow(dead_code))]
+pub(crate) fn hdr_on_screen(on: bool) {
+    let listener = *HDR_LISTENER.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(listener) = listener {
+        listener(on);
+    }
+}
+
 /// While another app has the screen the TV takes the video plane away, and a player fed through
 /// that keeps showing black after the app returns; the video thread closes its decoder for the
 /// duration and opens a fresh one afterwards (PlxNative's suspend/reload on the same events).

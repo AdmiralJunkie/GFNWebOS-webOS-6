@@ -226,6 +226,16 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
 
     let Some(mut ready_session) = seat.wait_until_ready(quit, send, None)? else { return seat.stop() };
     let _quiet = if crate::TV { gfn_luna::wifi::Quiet::start() } else { None };
+    let _game_mode = if crate::TV && launch.settings.tv_game_mode {
+        crate::settings::picture_modes_file().and_then(|file| gfn_luna::picture::GameMode::start(&file))
+    } else {
+        None
+    };
+    let hdr_game_mode = if crate::TV {
+        crate::settings::hdr_picture_mode_file().map(|file| gfn_luna::picture::HdrGameMode::start(&file, launch.settings.tv_game_mode))
+    } else {
+        None
+    };
     // Times the seat was asked for since a stream last held.
     let mut asked = 0;
     let outcome = loop {
@@ -259,6 +269,8 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
             Err(error) => break Err(error),
         }
     };
+    // While the picture is still on screen: the TV takes an HDR mode only then.
+    drop(hdr_game_mode);
     let _ = engine_call(&mut engine, json!({"type": "stop", "reason": "user"}));
     let stopped = seat.stop();
     let _ = engine.handle(command(json!({"type": "shutdown"}))?);

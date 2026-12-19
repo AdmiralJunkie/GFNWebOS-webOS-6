@@ -226,6 +226,13 @@ fn run(args: &[String]) -> Result<(), String> {
     let config = config(args)?;
     println!("gfn-webos {} {} {}", release::VERSION, release::COMMIT, release::COMMIT_DATE);
     println!("data directory: {}", config.data_dir.display());
+    settings::remember_data_dir(&config.data_dir);
+    if TV && let Some(file) = settings::picture_modes_file() {
+        gfn_luna::picture::restore_left_over(&file);
+    }
+    if TV {
+        gfn_sink::set_hdr_listener(Some(gfn_luna::picture::hdr_on_screen));
+    }
     if TV {
         println!("decodes AV1: {}", settings::tv_decodes_av1());
         // Before SDL, which crashes on these TVs without the device.

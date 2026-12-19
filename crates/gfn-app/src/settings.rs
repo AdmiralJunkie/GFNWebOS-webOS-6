@@ -122,6 +122,8 @@ pub struct StreamSettings {
     pub regions: BTreeMap<String, String>,
     /// Ask for launchers made for a controller, such as Steam's Big Picture.
     pub big_picture: bool,
+    /// Put the TV's picture mode on Game while a game streams ([`gfn_luna::picture`]).
+    pub tv_game_mode: bool,
     /// Of the interface and, where they offer it, the games.
     pub language: Language,
 }
@@ -145,6 +147,7 @@ impl Default for StreamSettings {
             player: "starfish".into(),
             regions: BTreeMap::new(),
             big_picture: true,
+            tv_game_mode: true,
             language: Language::of_tv(),
         }
     }
@@ -179,6 +182,7 @@ impl StreamSettings {
         }
         settings.fit_to_decoder();
         settings.big_picture = stored["bigPicture"].as_bool().unwrap_or(settings.big_picture);
+        settings.tv_game_mode = stored["tvGameMode"].as_bool().unwrap_or(settings.tv_game_mode);
         settings.language = stored["language"].as_str().and_then(Language::from_code).unwrap_or(settings.language);
         for (provider, url) in stored["regions"].as_object().into_iter().flatten() {
             if let Some(url) = url.as_str() {
@@ -228,6 +232,7 @@ impl StreamSettings {
             "player": self.player,
             "regions": self.regions,
             "bigPicture": self.big_picture,
+            "tvGameMode": self.tv_game_mode,
             "language": self.language.code(),
         })
     }
@@ -251,6 +256,22 @@ impl StreamSettings {
             ("enableReflex", json!(true)),
         ]
     }
+}
+
+static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn remember_data_dir(dir: &Path) {
+    let _ = DATA_DIR.set(dir.to_owned());
+}
+
+/// Where the picture modes a stream changed wait to be given back.
+pub fn picture_modes_file() -> Option<PathBuf> {
+    DATA_DIR.get().map(|dir| dir.join("picture-modes.json"))
+}
+
+/// Where the HDR picture mode a stream changed waits to be given back.
+pub fn hdr_picture_mode_file() -> Option<PathBuf> {
+    DATA_DIR.get().map(|dir| dir.join("picture-mode-hdr.json"))
 }
 
 /// Moves `current` one step through `choices`, stopping at either end.
@@ -279,6 +300,7 @@ mod tests {
             player: "starfish".into(),
             regions: BTreeMap::from([("dg".to_owned(), "https://bog.example/".to_owned())]),
             big_picture: false,
+            tv_game_mode: false,
             language: Language::Spanish,
         };
         chosen.save(&path).unwrap();

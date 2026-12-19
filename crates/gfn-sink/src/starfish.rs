@@ -236,7 +236,11 @@ impl VideoDecoder for StarfishDecoder {
                 Event::Other { kind: 47, num, .. } => self.stats.sink_displayed += num,
                 Event::Other { kind: 46, num, .. } => self.stats.sink_dropped += num,
                 Event::Other { kind: CB_HDR, num, .. } => {
+                    let first = self.hdr.is_none();
                     let changed = hdr_changed(&mut self.hdr, num);
+                    if first || changed {
+                        crate::hdr_on_screen(num != 0);
+                    }
                     if changed && self.adaptive {
                         eprintln!("starfish: the picture changed to {}", if num != 0 { "HDR" } else { "SDR" });
                         restart = true;

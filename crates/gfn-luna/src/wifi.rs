@@ -6,13 +6,9 @@
 //! ping fell from 463 ms to 7 ms. Only listening is switched off, and back on afterwards; Wi-Fi
 //! Direct itself stays as it was.
 
-use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-
-use crate::Bus;
 
 const SERVICE: &str = "luna://com.webos.service.wifi/p2p";
 const TIMEOUT: Duration = Duration::from_secs(3);
@@ -56,22 +52,7 @@ fn set_listening(on: bool) -> Result<(), String> {
 }
 
 fn call(method: &str, payload: &Value) -> Result<Value, String> {
-    // Kept for the life of the process, as a process has few bus users to give out.
-    static CONNECTION: OnceLock<Result<Mutex<(Bus, Receiver<crate::Reply>)>, String>> = OnceLock::new();
-    let connection = CONNECTION.get_or_init(|| {
-        let (replies_tx, replies) = channel();
-        Bus::open(replies_tx).map(|bus| Mutex::new((bus, replies)))
-    });
-    let connection = connection.as_ref().map_err(Clone::clone)?.lock().unwrap_or_else(|e| e.into_inner());
-    let (bus, replies) = &*connection;
-    let id = bus.call(&format!("{SERVICE}/{method}"), payload);
-    loop {
-        let reply = replies.recv_timeout(TIMEOUT).map_err(|_| format!("{method}: no answer"))?;
-        if reply.call != id {
-            continue;
-        }
-        return if reply.payload["returnValue"] == true { Ok(reply.payload) } else { Err(format!("{method}: {}", reply.payload)) };
-    }
+    crate::request(&format!("{SERVICE}/{method}"), payload, TIMEOUT).map_err(|error| format!("{method}: {error}"))
 }
 
 #[cfg(test)]

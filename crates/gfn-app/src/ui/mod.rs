@@ -1581,10 +1581,11 @@ enum SettingRow {
     Player,
     Region,
     Launcher,
+    TvGameMode,
 }
 
 impl SettingRow {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Language,
         Self::Resolution,
         Self::FrameRate,
@@ -1594,6 +1595,7 @@ impl SettingRow {
         Self::Player,
         Self::Region,
         Self::Launcher,
+        Self::TvGameMode,
     ];
 
     fn label(self) -> &'static str {
@@ -1608,6 +1610,7 @@ impl SettingRow {
             Self::Player => tr!("Video player", "Reproductor de video"),
             Self::Region => tr!("Server region", "Región del servidor"),
             Self::Launcher => tr!("Steam opens in", "Steam se abre en"),
+            Self::TvGameMode => tr!("TV Game mode while playing", "Modo Juego de la TV al jugar"),
         }
     }
 
@@ -1622,6 +1625,7 @@ impl SettingRow {
             Self::Player => tr!("Starfish is the TV's media player. NDL feeds the decoder directly and may respond faster, but plays only H.264 without HDR (choosing it selects H.264). Experimental.", "Starfish es el reproductor de la TV. NDL usa el decodificador directamente y puede responder más rápido, pero solo admite H.264 sin HDR (al elegirlo se selecciona H.264). Experimental."),
             Self::Region => tr!("The data centre to play from, kept for each provider. Automatic lets the service choose; a nearer one responds faster.", "El centro de datos desde donde juegas, guardado por proveedor. En Automático elige el servicio; uno más cercano responde más rápido."),
             Self::Launcher => tr!("Big Picture can be used with a controller. Desktop is the normal Steam window, for a mouse and keyboard.", "Big Picture se maneja con un control. Escritorio es la ventana normal de Steam, para ratón y teclado."),
+            Self::TvGameMode => tr!("Less delay: the TV skips its picture processing while you play, in SDR and HDR. Your picture modes come back when the game ends.", "Menos retardo: la TV se salta su procesado de imagen mientras juegas, en SDR y en HDR. Tus modos de imagen vuelven al terminar el juego."),
         }
     }
 }
@@ -1632,7 +1636,7 @@ const SETTINGS_W: f32 = 1100.0;
 const SETTINGS_ARROW: f32 = 220.0;
 
 fn settings_row_rect(index: usize) -> Rect {
-    Rect::new(MARGIN, SETTINGS_TOP + index as f32 * 70.0, SETTINGS_W, 60.0)
+    Rect::new(MARGIN, SETTINGS_TOP + index as f32 * 62.0, SETTINGS_W, 54.0)
 }
 
 fn settings_value_x(row: Rect) -> f32 {
@@ -1673,6 +1677,7 @@ impl App {
                 self.regions.iter().find(|r| r.url == chosen).map_or_else(|| tr!("Automatic", "Automática").to_owned(), |r| r.name.clone())
             }
             SettingRow::Launcher => if s.big_picture { "Big Picture" } else { tr!("Desktop", "Escritorio") }.to_owned(),
+            SettingRow::TvGameMode => (if s.tv_game_mode { tr!("On", "Activado") } else { tr!("Off", "Desactivado") }).to_owned(),
         }
     }
 
@@ -1725,6 +1730,7 @@ impl App {
                 s.regions.insert(provider, chosen);
             }
             SettingRow::Launcher => s.big_picture = !s.big_picture,
+            SettingRow::TvGameMode => s.tv_game_mode = next(&[false, true], s.tv_game_mode, forward, wrap),
         }
         self.stream_settings.fit_to_decoder();
         if let Err(error) = self.stream_settings.save(&self.settings_path) {
