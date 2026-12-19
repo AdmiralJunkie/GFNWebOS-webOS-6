@@ -84,6 +84,10 @@ pub enum Decoded {
     /// The decoder took the access unit, and a keyframe is due to clear the errors that have added
     /// up in its picture.
     Stale,
+    /// The decoder took the access unit, but the picture changed in a way it will not show (a 4K
+    /// Starfish pipeline and a change between HDR and SDR): a fresh one is needed. Unlike an
+    /// error, this is no sign of a broken decoder, and never ends the session.
+    Restart,
 }
 
 /// A decoder driven by the video thread. `decode` must not block for long: the queue in front of

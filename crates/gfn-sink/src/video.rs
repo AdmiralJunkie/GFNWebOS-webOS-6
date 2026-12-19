@@ -301,6 +301,11 @@ fn run(
         let nanos = |d: std::time::Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
         shared.stats.record(nanos(decode_started - queued_at), nanos(decode_started.elapsed()));
         match decoded {
+            Ok(Decoded::Restart) => {
+                eprintln!("video: {backend} decoder restarted for a new kind of picture");
+                shared.lock().awaiting_keyframe = true;
+                broken = Some((Instant::now(), "the decoder was restarted".into()));
+            }
             Ok(Decoded::Skipped) => {
                 shared.dropped(1);
                 shared.lock().awaiting_keyframe = true;
@@ -553,6 +558,41 @@ mod tests {
     #[test]
     fn a_working_decoder_reports_no_error() {
         assert!(!reports_an_error(Ok(Decoded::Accepted)));
+    }
+
+    /// Asks for a restart at every frame, as many changes between HDR and SDR in a row would.
+    struct Restarting(Arc<AtomicU64>);
+
+    impl VideoDecoder for Restarting {
+        fn decode(&mut self, _: &EncodedFrame) -> Result<Decoded, String> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(Decoded::Restart)
+        }
+        fn presented_frames(&self) -> u64 {
+            1
+        }
+    }
+
+    #[test]
+    fn restarts_reopen_the_decoder_and_never_end_the_session() {
+        let decodes = Arc::new(AtomicU64::new(0));
+        let opens = Arc::new(AtomicU64::new(0));
+        let (seen, counter) = (Arc::clone(&decodes), Arc::clone(&opens));
+        let factory: Arc<DecoderFactory> = Arc::new(move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+            Ok(Box::new(Restarting(Arc::clone(&seen))) as Box<dyn VideoDecoder>)
+        });
+        let (tx, feedback) = channel();
+        let video = VideoPipeline::start("test", &MediaStreamConfig::default(), factory, tx, Arc::default()).unwrap();
+        // Past REOPEN_GIVE_UP and REOPEN_FAILURES, which would end the session for errors.
+        for index in 1..40 {
+            video.push(frame(index, true));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        video.stop();
+        assert!(opens.load(Ordering::Relaxed) >= 3, "reopened {} times", opens.load(Ordering::Relaxed));
+        let events: Vec<_> = feedback.try_iter().collect();
+        assert!(!events.iter().any(|e| matches!(e, MediaFeedback::DecoderError { .. })), "{events:?}");
     }
 
     fn reports_an_error(answer: Result<Decoded, String>) -> bool {

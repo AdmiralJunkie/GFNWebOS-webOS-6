@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::time::{Duration, Instant};
 
-pub use payload::{LoadPayload, VideoCodec};
+pub use payload::{LoadPayload, VideoCodec, hdr_changed, needs_envelope};
 
 const LOAD_BUDGET: Duration = Duration::from_secs(20);
 const UNLOAD_BUDGET: Duration = Duration::from_secs(5);

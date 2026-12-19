@@ -15,6 +15,8 @@
 //! when it is fed a broken NAL unit; `--header-at <frame,frame...>` feeds one, the end of a GFN frame header
 //! that `patches/opennow-frame-header.patch` keeps out of the stream. `--contents`, `--no-audio-sync`, `--no-low-delay`, `--pause-at-decode`,
 //! `--adaptive` and `--buffer <bytes>` change the load payload. `--quiet-wifi` does to the Wi-Fi what a game does.
+//! `--size <WxH>` is the picture size the payload declares (1920x1080 by default); like the app, a
+//! size above 1080p or a rate above 60 fps also declares `adaptiveStreaming` unless `--no-envelope`.
 //!
 //!     gfn-probe core-hello <opennow-core> [--data-dir <dir>]
 //!
@@ -108,12 +110,19 @@ fn play_file(args: &[String]) -> Result<(), String> {
     window.present_transparent();
     println!("plane={:?} codec={codec:?} units={} fps={fps}", gfn_starfish::video_plane(), units.len());
 
-    let mut payload = LoadPayload::live(codec, 1920, 1080, fps);
+    let (width, height) = match flag(args, "--size") {
+        Some(size) => size
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+            .ok_or("bad --size, expected WxH")?,
+        None => (1920, 1080),
+    };
+    let mut payload = LoadPayload::live(codec, width, height, fps);
     payload.contents_type = match flag(args, "--contents") {
         Some("LIVE") => "LIVE",
         _ => payload.contents_type,
     };
-    payload.adaptive = has("--adaptive");
+    payload.adaptive = has("--adaptive") || (!has("--no-envelope") && gfn_starfish::needs_envelope(width, height, fps));
     payload.audio_sync = !has("--no-audio-sync");
     payload.low_delay = !has("--no-low-delay");
     payload.pause_at_decode_time = has("--pause-at-decode");
@@ -124,7 +133,7 @@ fn play_file(args: &[String]) -> Result<(), String> {
     let mut player = Some(open()?);
     // As the app does when the size of the picture changes.
     let (mut reopen, mut await_keyframe) = (false, false);
-    println!("load+play in {} ms", opened.elapsed().as_millis());
+    println!("load+play in {} ms ({width}x{height}, adaptive={adaptive})", opened.elapsed().as_millis());
     std::thread::sleep(delay);
     let _quiet = if has("--quiet-wifi") { gfn_luna::wifi::Quiet::start() } else { None };
 

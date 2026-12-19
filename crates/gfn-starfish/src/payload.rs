@@ -106,6 +106,21 @@ impl LoadPayload {
     }
 }
 
+/// Pictures larger than Full HD, or faster than 60 fps, need `adaptiveStreaming` in the Load
+/// payload: without it a webOS 4 TV gives the decoder resources for 1920x1088 at 60 fps only. On a
+/// UM7400 the firmware refused a 4K picture as a fatal error ("This size is large than resource
+/// max_width*max_height"), and turned 1080p at 120 fps into coloured noise without any error.
+pub fn needs_envelope(width: u32, height: u32, fps: u32) -> bool {
+    width > 1920 || height > 1088 || fps > 60
+}
+
+/// Whether the pipeline must be restarted for this HDR callback. With `adaptiveStreaming` a webOS
+/// 4 TV freezes the picture for good at a change between HDR and SDR, but shows whichever the
+/// stream starts with: the first callback only sets what the pipeline shows.
+pub fn hdr_changed(shown: &mut Option<i64>, now: i64) -> bool {
+    shown.replace(now).is_some_and(|before| before != now)
+}
+
 fn escape(value: &str) -> String {
     serde_json::to_string(value).map(|s| s[1..s.len() - 1].to_owned()).unwrap_or_default()
 }
@@ -140,5 +155,25 @@ mod tests {
         payload.adaptive = true;
         let parsed: serde_json::Value = serde_json::from_str(&payload.to_json("com.x", None)).unwrap();
         assert_eq!(parsed["args"][0]["option"]["adaptiveStreaming"]["maxFrameRate"], 60);
+    }
+
+    #[test]
+    fn only_pictures_larger_or_faster_than_full_hd_at_60_declare_an_envelope() {
+        assert!(!needs_envelope(1920, 1080, 60));
+        assert!(!needs_envelope(1280, 720, 30));
+        assert!(needs_envelope(2560, 1440, 60));
+        assert!(needs_envelope(3840, 2160, 60));
+        assert!(needs_envelope(1920, 1080, 120));
+    }
+
+    #[test]
+    fn the_first_hdr_callback_is_what_shows_and_only_later_changes_count() {
+        let mut shown = None;
+        assert!(!hdr_changed(&mut shown, 0)); // Hitman 2 starts in SDR
+        assert!(!hdr_changed(&mut shown, 0));
+        assert!(hdr_changed(&mut shown, 1)); // then turns to HDR
+        assert!(hdr_changed(&mut shown, 0));
+        let mut fresh = None;
+        assert!(!hdr_changed(&mut fresh, 1)); // a new pipeline that starts in HDR
     }
 }

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use gfn_starfish::bitstream::nal_kinds;
 use gfn_starfish::pacing::Pacer;
+use gfn_starfish::{hdr_changed, needs_envelope};
 use gfn_starfish::{Event, FeedResult, LoadPayload, OpenConfig, Rect, StarfishVideo, VideoCodec};
 use opennow_streamer_platform_webos::{EncodedFrame, MediaStreamConfig, MediaVideoCodec};
 
@@ -47,7 +48,15 @@ struct StarfishDecoder {
     stats: Stats,
     /// This second's plane-lag samples (start, sum, count), published for the stats overlay.
     lag_window: (Instant, i64, i64),
+    /// Whether the picture is HDR, as the pipeline first told it.
+    hdr: Option<i64>,
+    /// When [`TUNING_FILE`] last changed as this pipeline opened, and when that was last looked at.
+    tuning: (Option<std::time::SystemTime>, Instant),
 }
+
+/// The pipeline's callback for a change between HDR (num 1) and SDR (num 0). It also comes once
+/// right after Load, with the picture the stream starts with.
+const CB_HDR: i32 = 42;
 
 impl StarfishDecoder {
     /// The player can stop showing pictures while it goes on taking them: LG's flushes itself
@@ -202,6 +211,7 @@ impl VideoDecoder for StarfishDecoder {
             self.unshown += 1;
         }
         let mut pipeline_error = None;
+        let mut restart = false;
         for event in self.video.events().try_iter() {
             match event {
                 Event::FrameReady { pts } => {
@@ -225,12 +235,30 @@ impl VideoDecoder for StarfishDecoder {
                 }
                 Event::Other { kind: 47, num, .. } => self.stats.sink_displayed += num,
                 Event::Other { kind: 46, num, .. } => self.stats.sink_dropped += num,
+                Event::Other { kind: CB_HDR, num, .. } => {
+                    let changed = hdr_changed(&mut self.hdr, num);
+                    if changed && self.adaptive {
+                        eprintln!("starfish: the picture changed to {}", if num != 0 { "HDR" } else { "SDR" });
+                        restart = true;
+                    }
+                }
                 Event::Other { .. } => {}
             }
         }
         self.stats.report(self.presented);
         if let Some(error) = pipeline_error {
             return Err(error);
+        }
+        if !restart && self.tuning.1.elapsed() >= Duration::from_secs(1) {
+            self.tuning.1 = Instant::now();
+            // Developer aid: a changed tuning file takes effect in a fresh pipeline, mid-stream.
+            if tuning_changed() != self.tuning.0 {
+                eprintln!("starfish: {TUNING_FILE} changed");
+                restart = true;
+            }
+        }
+        if restart {
+            return Ok(Decoded::Restart);
         }
         match result {
             FeedResult::Accepted => {
@@ -257,7 +285,9 @@ pub fn decoder_factory(app_id: String, display: Rect) -> Arc<DecoderFactory> {
             MediaVideoCodec::H265 => VideoCodec::H265,
             MediaVideoCodec::Av1 => VideoCodec::Av1,
         };
-        let payload = tuned(LoadPayload::live(codec, config.width, config.height, config.fps));
+        let mut payload = LoadPayload::live(codec, config.width, config.height, config.fps);
+        payload.adaptive = needs_envelope(config.width, config.height, config.fps);
+        let payload = tuned(payload);
         let adaptive = payload.adaptive;
         let video = StarfishVideo::open(OpenConfig {
             app_id: app_id.clone(),
@@ -279,6 +309,8 @@ pub fn decoder_factory(app_id: String, display: Rect) -> Arc<DecoderFactory> {
             presented: 0,
             stats: Stats::new(),
             lag_window: (Instant::now(), 0, 0),
+            hdr: None,
+            tuning: (tuning_changed(), Instant::now()),
         }) as Box<dyn VideoDecoder>)
     })
 }
@@ -287,6 +319,10 @@ pub fn decoder_factory(app_id: String, display: Rect) -> Arc<DecoderFactory> {
 /// payload at each stream start, so variants are compared without reinstalling. The app jail's
 /// `/tmp` is the TV's.
 const TUNING_FILE: &str = "/tmp/io.github.gfnwebos.starfish";
+
+fn tuning_changed() -> Option<std::time::SystemTime> {
+    std::fs::metadata(TUNING_FILE).and_then(|meta| meta.modified()).ok()
+}
 
 fn tuned(mut payload: LoadPayload) -> LoadPayload {
     let Ok(tuning) = std::fs::read_to_string(TUNING_FILE) else { return payload };
