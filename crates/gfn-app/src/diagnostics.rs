@@ -115,12 +115,13 @@ fn network() -> String {
     lines.join("\n")
 }
 
-/// Names and USB ids of the input devices; no device addresses.
+/// Names, USB ids and capabilities (the `B:` bitmaps: which buttons and axes) of the input devices;
+/// no device addresses (`P:` and `U:` are left out).
 fn controllers() -> String {
     let devices = std::fs::read_to_string("/proc/bus/input/devices").unwrap_or_default();
     devices
         .lines()
-        .filter(|line| line.starts_with("I:") || line.starts_with("N:") || line.starts_with("H:"))
+        .filter(|line| ["I:", "N:", "H:", "B:"].iter().any(|prefix| line.starts_with(prefix)))
         .collect::<Vec<_>>()
         .join("\n")
 }

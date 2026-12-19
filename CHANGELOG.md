@@ -12,6 +12,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### English
+
+#### Fixed
+- The Xbox Elite Series 2 controller works in games. It also declares keyboard keys, so it was taken for a TV remote and its buttons reached the app as remote keys.
+
+#### Changed
+- The diagnostics report lists each input device's buttons and axes, and the log says when a device with a stick isn't taken as a controller.
+
+### Español
+
+#### Correcciones
+- El mando Xbox Elite Series 2 funciona en los juegos. También declara teclas de teclado, así que se tomaba por un mando de la TV y sus botones llegaban a la app como teclas del mando de la TV.
+
+#### Cambios
+- El informe de diagnóstico muestra los botones y ejes de cada dispositivo de entrada, y el registro indica cuándo un dispositivo con stick no se toma como mando.
+
 ## [1.4.1] - 2026-12-19
 
 ### English

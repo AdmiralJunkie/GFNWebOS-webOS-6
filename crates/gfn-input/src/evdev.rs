@@ -158,12 +158,40 @@ mod layout {
         Layout { name, buttons, axes, trigger_buttons }
     }
 
+    /// Controller makers whose gamepads may also declare keyboard keys. The Xbox Elite Series 2
+    /// does (045e:0b22: keys 1 to 127 beside its buttons, for mapping buttons to keys), so it
+    /// would otherwise be taken for one of LG's remotes. LG's own devices report vendor 0 or 1.
+    const GAMEPAD_VENDORS: &[u16] = &[
+        0x045e, // Microsoft
+        VENDOR_SONY,
+        0x057e, // Nintendo
+        0x2dc8, // 8BitDo
+        0x18d1, // Google (Stadia)
+    ];
+
     /// Gamepads and joysticks: a stick and a fire button. LG's remote and its virtual input
-    /// devices declare every key code including the gamepad ones, but no stick and also letters.
-    pub fn is_controller(keys: &[u16], abs: &[u16]) -> bool {
+    /// devices declare every key code including the gamepad ones, but no stick and also letters,
+    /// so a device with letters counts only when a controller maker made it.
+    pub fn is_controller(vendor: u16, keys: &[u16], abs: &[u16]) -> bool {
         let has_stick = abs.contains(&ABS_X) && abs.contains(&ABS_Y);
         let has_fire = keys.contains(&BTN_SOUTH) || keys.contains(&BTN_TRIGGER);
-        has_stick && has_fire && !keys.contains(&KEY_A)
+        has_stick && has_fire && (!keys.contains(&KEY_A) || GAMEPAD_VENDORS.contains(&vendor))
+    }
+
+    /// The keys a device declares, from a `/proc/bus/input/devices` `B: KEY=` bitmap: hexadecimal
+    /// words of `bits` bits, the highest first. For tests from users' reports.
+    #[cfg(test)]
+    pub fn keys_from_bitmap(bitmap: &str, bits: u16) -> Vec<u16> {
+        let words: Vec<u64> = bitmap.split_whitespace().map(|w| u64::from_str_radix(w, 16).unwrap()).collect();
+        let mut keys = Vec::new();
+        for (index, word) in words.iter().rev().enumerate() {
+            for bit in 0..bits {
+                if word >> bit & 1 == 1 {
+                    keys.push(index as u16 * bits + bit);
+                }
+            }
+        }
+        keys
     }
 
     #[cfg(test)]
@@ -202,12 +230,29 @@ mod layout {
 
         #[test]
         fn only_controllers() {
-            assert!(is_controller(XBOX_KEYS, XBOX_ABS));
-            assert!(!is_controller(&[0x110, 0x111, 0x1c], &[]));
-            assert!(!is_controller(&[0x14a], &[0x00, 0x01]));
+            assert!(is_controller(0x045e, XBOX_KEYS, XBOX_ABS));
+            assert!(!is_controller(0, &[0x110, 0x111, 0x1c], &[]));
+            assert!(!is_controller(0, &[0x14a], &[0x00, 0x01]));
             let everything: Vec<u16> = (1..=0x2ff).collect();
-            assert!(!is_controller(&everything, &[]), "LG remote");
-            assert!(!is_controller(&everything, &[0x00, 0x01]));
+            for vendor in [0, 1] {
+                assert!(!is_controller(vendor, &everything, &[]), "LG remote");
+                assert!(!is_controller(vendor, &everything, &[0x00, 0x01]));
+            }
+        }
+
+        /// An OLED48A16LA's report (webOS 6.6): the Elite Series 2 over Bluetooth also declares
+        /// keys 1 to 127 and KEY_RECORD (its Share button).
+        #[test]
+        fn xbox_elite_series_2_with_its_keyboard_keys() {
+            let keys = keys_from_bitmap("7fff0000 0 10000 0 80 0 e080ffdf 1cfffff ffffffff fffffffe", 32);
+            assert!(keys.contains(&0x1e) && keys.contains(&0xa7));
+            assert!((0x130..=0x13e).all(|code| keys.contains(&code)));
+            assert!(is_controller(0x045e, &keys, XBOX_ABS));
+            assert!(!is_controller(0x0001, &keys, XBOX_ABS), "the same capabilities from LG's vendor id");
+            let layout = choose(0x045e, &keys, XBOX_ABS);
+            assert_eq!(layout.name, "xbox");
+            assert_eq!((layout.buttons[&0x130], layout.buttons[&0x133], layout.buttons[&0x13c]), (0, 2, 5));
+            assert_eq!(layout.axes[&ABS_GAS], Target::Trigger(5));
         }
     }
 }
@@ -384,13 +429,18 @@ mod linux {
         let keys = bits(fd, EV_KEY, KEY_MAX);
         let abs = bits(fd, EV_ABS, ABS_MAX);
         let name = device_name(fd);
-        if !layout::is_controller(&keys, &abs) {
-            unsafe { libc::close(fd) };
-            return None;
-        }
         let mut ids = [0_u16; 4];
         unsafe { libc::ioctl(fd, EVIOCGID as _, ids.as_mut_ptr()) };
         let (vendor, product) = (ids[1], ids[2]);
+        if !layout::is_controller(vendor, &keys, &abs) {
+            // Anything with a stick might be a controller this check doesn't know: say so once,
+            // so a report shows why it was left to the TV.
+            if abs.contains(&layout::ABS_X) && abs.contains(&layout::ABS_Y) {
+                eprintln!("evdev: {node} \"{name}\" {vendor:04x}:{product:04x} not taken as a controller: keys={keys:x?} abs={abs:x?}");
+            }
+            unsafe { libc::close(fd) };
+            return None;
+        }
         let layout = layout::choose(vendor, &keys, &abs);
         let mut ranges = HashMap::new();
         for &code in layout.axes.keys() {
