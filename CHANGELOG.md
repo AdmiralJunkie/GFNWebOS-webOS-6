@@ -12,6 +12,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.4.4] - 2026-12-19
+
+### English
+
+#### Added
+- 1440p at 120 fps, where the membership and the game offer it: about 30 ms display lag on an LG OLED A1, against 60–90 ms at 4K.
+- Bitrates of 60, 75 and 100 Mbps, up to what GeForce NOW Ultimate streams at. Above 50 Mbps needs strong 5 GHz Wi-Fi or a cable.
+
+### Español
+
+#### Novedades
+- 1440p a 120 fps, si la suscripción y el juego lo ofrecen: unos 30 ms de retraso de imagen en una LG OLED A1, frente a 60–90 ms en 4K.
+- Bitrates de 60, 75 y 100 Mbps, hasta lo que transmite GeForce NOW Ultimate. Por encima de 50 Mbps hace falta Wi-Fi de 5 GHz fuerte o un cable.
+
 ## [1.4.3] - 2026-12-19
 
 ### English
@@ -278,7 +292,8 @@ La primera versión de GFNwebOS.
 - Tirones cada medio segundo por Wi-Fi: la búsqueda de Wi-Fi Direct se pausa durante el juego.
 - Tiempos de cuadro parejos para el decodificador cuando los cuadros llegan desiguales por Wi-Fi.
 
-[Unreleased]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.3...HEAD
+[Unreleased]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.4...HEAD
+[1.4.4]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.3...v1.4.4
 [1.4.3]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.2...v1.4.3
 [1.4.2]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/101162c...v1.4.1
