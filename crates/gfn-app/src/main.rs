@@ -227,6 +227,30 @@ fn main() {
     }
 }
 
+/// Reads the TV's `sdkVersion` (4.10.0 on webOS 4.10, 8.x on webOS 23) and passes its major
+/// number to the video pipeline. Without it the pipeline goes by the video plane it finds.
+fn tell_the_webos_version() {
+    let keys = serde_json::json!({"keys": ["sdkVersion"]});
+    match gfn_luna::request("luna://com.webos.service.tv.systemproperty/getSystemInfo", &keys, std::time::Duration::from_secs(5)) {
+        Ok(info) => {
+            let version = info["sdkVersion"].as_str().unwrap_or_default();
+            match webos_major(version) {
+                Some(major) => {
+                    println!("webOS: sdk {version}, callbacks in webOS {} numbering", if major >= 5 { 5 } else { 4 });
+                    gfn_starfish::set_webos_major(major);
+                }
+                None => eprintln!("webOS: no version in sdkVersion {version:?}"),
+            }
+        }
+        Err(error) => eprintln!("webOS: system info: {error}"),
+    }
+}
+
+/// The major number of an `sdkVersion` such as "4.10.0".
+fn webos_major(version: &str) -> Option<u32> {
+    version.split('.').next()?.trim().parse().ok().filter(|&major| major > 0)
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     let config = config(args)?;
     println!("gfn-webos {} {} {}", release::VERSION, release::COMMIT, release::COMMIT_DATE);
@@ -237,6 +261,10 @@ fn run(args: &[String]) -> Result<(), String> {
     }
     if TV {
         gfn_sink::set_hdr_listener(Some(gfn_luna::picture::hdr_on_screen));
+    }
+    if TV {
+        // Which webOS, for how the video pipeline numbers its callbacks; long before a stream.
+        std::thread::spawn(tell_the_webos_version);
     }
     if TV {
         println!("decodes AV1: {}", settings::tv_decodes_av1());
@@ -512,4 +540,19 @@ fn backend(audio: Audio) -> (SinkBackend, Option<Frames>) {
 #[cfg(all(not(feature = "sim"), not(all(target_os = "linux", target_arch = "arm"))))]
 fn backend(_: Audio) -> (SinkBackend, Option<Frames>) {
     compile_error!("off the TV, build gfn-app with --features sim");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::webos_major;
+
+    #[test]
+    fn the_webos_major_comes_from_the_sdk_version() {
+        assert_eq!(webos_major("4.10.0"), Some(4));
+        assert_eq!(webos_major("8.4.9"), Some(8));
+        assert_eq!(webos_major("10"), Some(10));
+        assert_eq!(webos_major(""), None);
+        assert_eq!(webos_major("x.1"), None);
+        assert_eq!(webos_major("0.0.1"), None);
+    }
 }

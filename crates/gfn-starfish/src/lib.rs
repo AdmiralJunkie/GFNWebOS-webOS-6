@@ -31,6 +31,45 @@ const ES_VIDEO: c_int = 1;
 const CB_FRAME_READY: c_int = 0;
 const CB_ERROR: c_int = 18;
 const CB_UNLOAD_COMPLETED: c_int = 23;
+/// End of stream. webOS 5 numbers every type after this one 2 higher than webOS 4 does: the
+/// headers built against webOS 5 and later put the sink's dropped and shown frame counts at 48
+/// and 49, where a webOS 4 TV sends them as 46 and 47 (docs/TECHNICAL-NOTES.md, "webOS 5 and
+/// newer").
+const CB_END_OF_STREAM: c_int = 28;
+/// The webOS 4 types the rest of the app knows by number, which it only logs once in a while.
+const CB_HDR: c_int = 42;
+const CB_DROPPED: c_int = 46;
+const CB_SHOWN: c_int = 47;
+/// Where the two types webOS 5 numbers 29 and 30 go once read, so that they pass for no webOS 4
+/// type (on webOS 4, 29 and 30 come after end of stream and mean something else).
+const CB_NEW_IN_WEBOS5: c_int = 1000;
+
+/// The TV's webOS major version (its `sdkVersion`), 0 until told.
+static WEBOS_MAJOR: AtomicU32 = AtomicU32::new(0);
+
+/// Tells this crate which webOS the TV runs, from `sdkVersion` (4.10.0 is 4; webOS 23 is 8). It
+/// decides how pipeline callbacks are numbered.
+pub fn set_webos_major(major: u32) {
+    WEBOS_MAJOR.store(major, Ordering::Relaxed);
+}
+
+/// Whether callbacks come in webOS 5 numbering: from the version when it is known, otherwise from
+/// the video plane, since only webOS 5 and newer lack ACB and give an exported window.
+fn webos5_numbering() -> bool {
+    match WEBOS_MAJOR.load(Ordering::Relaxed) {
+        0 => video_plane() == VideoPlane::Exported,
+        major => major >= 5,
+    }
+}
+
+/// A callback type in webOS 4 numbering, which every type in this crate and the sink is written in.
+fn webos4_kind(kind: c_int, webos5: bool) -> c_int {
+    match kind {
+        _ if !webos5 || kind <= CB_END_OF_STREAM => kind,
+        29 | 30 => CB_NEW_IN_WEBOS5 + kind,
+        _ => kind - 2,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoPlane {
@@ -91,6 +130,9 @@ struct SessionState {
     size: Option<(u32, u32)>,
     frames: u64,
     events: Option<SyncSender<Event>>,
+    /// The last HDR callback's value: the callback comes with every few frames, and only a
+    /// change is worth a line in the log.
+    hdr_logged: Option<i64>,
 }
 
 static SESSION: Mutex<Option<SessionState>> = Mutex::new(None);
@@ -360,14 +402,21 @@ fn picture_size(info: &str) -> Option<(u32, u32)> {
     Some((number("\"width\":")?, number("\"height\":")?))
 }
 
-fn on_pipeline_event(epoch: c_uint, kind: c_int, num: i64, message: &str) {
-    if kind != CB_FRAME_READY && kind != 46 && kind != 47 {
-        eprintln!("starfish: event epoch={epoch} type={kind} num={num} {message}");
-    }
+fn on_pipeline_event(epoch: c_uint, raw_kind: c_int, num: i64, message: &str) {
+    let kind = webos4_kind(raw_kind, webos5_numbering());
     let mut session = lock_session();
+    let hdr_seen = session.as_ref().filter(|s| s.epoch == epoch).and_then(|s| s.hdr_logged);
+    if should_log(kind, num, hdr_seen) {
+        // The type as the TV sent it, and as read when that differs.
+        let read = if kind == raw_kind { String::new() } else { format!(" (webOS 4 type {kind})") };
+        eprintln!("starfish: event epoch={epoch} type={raw_kind}{read} num={num} {}", printable(message));
+    }
     let Some(state) = session.as_mut().filter(|s| s.epoch == epoch) else {
         return;
     };
+    if kind == CB_HDR {
+        state.hdr_logged = Some(num);
+    }
     if kind == CB_FRAME_READY {
         state.frames += 1;
     }
@@ -404,6 +453,25 @@ fn on_pipeline_event(epoch: c_uint, kind: c_int, num: i64, message: &str) {
     }
 }
 
+/// Whether a callback is worth a line in the log: not the per-frame ones, and the HDR one only when
+/// its value changes.
+fn should_log(kind: c_int, num: i64, hdr_seen: Option<i64>) -> bool {
+    match kind {
+        CB_FRAME_READY | CB_DROPPED | CB_SHOWN => false,
+        CB_HDR => hdr_seen != Some(num),
+        _ => true,
+    }
+}
+
+/// The message as text for the log: some callbacks carry bytes that are not text.
+fn printable(message: &str) -> Cow<'_, str> {
+    if message.chars().all(|c| !c.is_control() && c != char::REPLACEMENT_CHARACTER) {
+        Cow::Borrowed(message)
+    } else {
+        Cow::Owned(format!("({} bytes, not text)", message.len()))
+    }
+}
+
 /// Called by `native/starfish.c` on a libplayerAPIs thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn sf_on_event(epoch: c_uint, kind: c_int, num: i64, message: *const c_char) {
@@ -426,6 +494,54 @@ mod tests {
 
     /// The tests share the process-wide session.
     static SERIAL: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn webos5_types_are_read_in_webos4_numbering() {
+        // webOS 4 sends every type as it is.
+        for kind in [0, 18, 23, 28, 29, 30, 35, 42, 46, 47] {
+            assert_eq!(webos4_kind(kind, false), kind);
+        }
+        // webOS 5 and newer: the same up to end of stream, 2 higher after it.
+        for kind in [CB_FRAME_READY, CB_ERROR, CB_UNLOAD_COMPLETED, CB_END_OF_STREAM] {
+            assert_eq!(webos4_kind(kind, true), kind);
+        }
+        assert_eq!(webos4_kind(44, true), CB_HDR);
+        assert_eq!(webos4_kind(48, true), CB_DROPPED);
+        assert_eq!(webos4_kind(49, true), CB_SHOWN);
+        assert_eq!(webos4_kind(37, true), 35);
+        // The two new types pass for nothing webOS 4 sends, and stay apart.
+        assert_eq!(webos4_kind(29, true), CB_NEW_IN_WEBOS5 + 29);
+        assert_eq!(webos4_kind(30, true), CB_NEW_IN_WEBOS5 + 30);
+        // webOS 5's 46 and 47 are not frame counts.
+        assert_ne!(webos4_kind(46, true), CB_DROPPED);
+        assert_ne!(webos4_kind(47, true), CB_SHOWN);
+    }
+
+    #[test]
+    fn the_version_decides_the_numbering_once_it_is_known() {
+        let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        set_webos_major(4);
+        assert!(!webos5_numbering());
+        set_webos_major(8);
+        assert!(webos5_numbering());
+        set_webos_major(5);
+        assert!(webos5_numbering());
+        // Unknown: the video plane decides, and off the TV there is none.
+        set_webos_major(0);
+        assert!(!webos5_numbering());
+    }
+
+    #[test]
+    fn only_changes_of_the_hdr_callback_are_logged() {
+        assert!(should_log(CB_HDR, 1, None));
+        assert!(!should_log(CB_HDR, 1, Some(1)));
+        assert!(should_log(CB_HDR, 0, Some(1)));
+        assert!(!should_log(CB_SHOWN, 24, None));
+        assert!(!should_log(CB_FRAME_READY, 1, None));
+        assert!(should_log(35, 1, None));
+        assert_eq!(printable("{\"loaded\":true}"), "{\"loaded\":true}");
+        assert_eq!(printable("\u{1}\u{fffd}"), "(4 bytes, not text)");
+    }
 
     #[test]
     fn events_for_a_retired_epoch_are_ignored() {
