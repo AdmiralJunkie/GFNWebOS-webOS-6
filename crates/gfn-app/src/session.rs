@@ -107,6 +107,8 @@ pub struct Stats {
     pub decode_ms: Option<f64>,
     /// Frame handed to the TV's decoder until it is on screen.
     pub display_lag_ms: Option<i64>,
+    /// What the TV's decoder did with the frames, where it says.
+    pub picture: Option<gfn_sink::PictureStats>,
 }
 
 impl Stats {
@@ -120,6 +122,7 @@ impl Stats {
             loss_percent: number("packetLossPercent"),
             decode_ms: number("decodeTimeMs"),
             display_lag_ms: gfn_sink::display_lag_ms(),
+            picture: gfn_sink::picture_stats(),
         }
     }
 }
@@ -133,6 +136,23 @@ fn rumble(event: &Value) -> Option<Progress> {
         weak: motor("highFrequency")?,
         duration: Duration::from_millis(event["durationMs"].as_u64().unwrap_or(0)),
     })
+}
+
+impl Stats {
+    fn log_line(&self) -> String {
+        let show = |value: Option<f64>| value.map_or_else(|| "?".to_owned(), |v| format!("{v:.1}"));
+        let picture = self.picture.map_or_else(String::new, |p| format!(" shown={} dropped={} late={}", p.shown, p.dropped, p.late));
+        format!(
+            "stats: ping={}ms jitter={}ms loss={}% bitrate={}Mbps fps={} decode={}ms display-lag={}ms{picture}",
+            show(self.ping_ms),
+            show(self.jitter_ms),
+            show(self.loss_percent),
+            show(self.bitrate_mbps),
+            show(self.fps),
+            show(self.decode_ms),
+            self.display_lag_ms.map_or_else(|| "?".to_owned(), |ms| ms.to_string()),
+        )
+    }
 }
 
 pub struct Launch {
@@ -504,7 +524,11 @@ fn lost(event: &Value) -> Option<String> {
     lost.then(|| event["message"].as_str().unwrap_or_default().to_owned())
 }
 
+/// How often the stream's numbers go to the log, where they outlive the stats overlay.
+const STATS_EVERY: Duration = Duration::from_secs(10);
+
 fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, send: &Report<'_>) -> Stream {
+    let mut logged = Instant::now();
     loop {
         if quit.load(Ordering::Relaxed) {
             return Stream::Over(Ok(()));
@@ -527,11 +551,18 @@ fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, send: &Report<'_>) -
                 }
             }
             "overlay-request" => send(Progress::MenuRequested),
-            "telemetry" => send(Progress::Stats(Stats::from_telemetry(&event))),
             "controller-rumble" => {
                 if let Some(rumble) = rumble(&event) {
                     send(rumble);
                 }
+            }
+            "telemetry" => {
+                let stats = Stats::from_telemetry(&event);
+                if logged.elapsed() >= STATS_EVERY {
+                    logged = Instant::now();
+                    eprintln!("{}", stats.log_line());
+                }
+                send(Progress::Stats(stats));
             }
             "error" => return Stream::Over(Err(event["message"].as_str().unwrap_or("stream error").to_owned())),
             _ => {}
@@ -671,5 +702,13 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(rumble(&json!({"controllerId": 1})).is_none());
+    }
+
+    #[test]
+    fn stats_log_line_shows_what_is_known() {
+        let stats = Stats { ping_ms: Some(14.0), loss_percent: Some(0.3), display_lag_ms: Some(52), ..Stats::default() };
+        let line = stats.log_line();
+        assert!(line.starts_with("stats: ping=14.0ms jitter=?ms loss=0.3% "), "{line}");
+        assert!(line.ends_with("display-lag=52ms"), "{line}");
     }
 }

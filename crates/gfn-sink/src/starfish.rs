@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::picture_window::PictureWindow;
 use gfn_starfish::bitstream::nal_kinds;
 use gfn_starfish::pacing::Pacer;
 use gfn_starfish::{hdr_changed, needs_envelope};
@@ -48,6 +49,8 @@ struct StarfishDecoder {
     stats: Stats,
     /// This second's plane-lag samples (start, sum, count), published for the stats overlay.
     lag_window: (Instant, i64, i64),
+    /// This second's counts for [`crate::PictureStats`].
+    picture: PictureWindow,
     /// Whether the picture is HDR, as the pipeline first told it.
     hdr: Option<i64>,
     /// When [`TUNING_FILE`] last changed as this pipeline opened, and when that was last looked at.
@@ -107,6 +110,7 @@ fn sample_lag(window: &mut (Instant, i64, i64), lag: i64) {
 impl Drop for StarfishDecoder {
     fn drop(&mut self) {
         crate::set_display_lag_ms(None);
+        crate::set_picture_stats(None);
     }
 }
 
@@ -198,7 +202,12 @@ impl VideoDecoder for StarfishDecoder {
         // A full source buffer means the decoder is behind; waiting only adds latency.
         let started = Instant::now();
         if let Some(last) = self.stats.last_feed {
-            self.stats.max_gap_us = self.stats.max_gap_us.max((started - last).as_micros());
+            let gap = started - last;
+            self.stats.max_gap_us = self.stats.max_gap_us.max(gap.as_micros());
+            // Half a frame late: the screen shows the previous picture once more.
+            if gap.as_micros() * u128::from(self.fps.max(1)) > 1_500_000 {
+                self.picture.counts.late += 1;
+            }
         }
         self.stats.last_feed = Some(started);
         let result = self.video.feed(&frame.data, pts);
@@ -233,8 +242,6 @@ impl VideoDecoder for StarfishDecoder {
                         pipeline_error.get_or_insert(format!("the picture changed to {width}x{height}"));
                     }
                 }
-                Event::Other { kind: 47, num, .. } => self.stats.sink_displayed += num,
-                Event::Other { kind: 46, num, .. } => self.stats.sink_dropped += num,
                 Event::Other { kind: CB_HDR, num, .. } => {
                     let first = self.hdr.is_none();
                     let changed = hdr_changed(&mut self.hdr, num);
@@ -246,10 +253,21 @@ impl VideoDecoder for StarfishDecoder {
                         restart = true;
                     }
                 }
+                Event::Other { kind: 47, num, .. } => {
+                    self.stats.sink_displayed += num;
+                    self.picture.shown(u32::try_from(num).unwrap_or(0), Instant::now());
+                }
+                Event::Other { kind: 46, num, .. } => {
+                    self.stats.sink_dropped += num;
+                    self.picture.counts.dropped += u32::try_from(num).unwrap_or(0);
+                }
                 Event::Other { .. } => {}
             }
         }
         self.stats.report(self.presented);
+        if let Some(stats) = self.picture.publish(Instant::now()) {
+            crate::set_picture_stats(Some(stats));
+        }
         if let Some(error) = pipeline_error {
             return Err(error);
         }
@@ -313,6 +331,7 @@ pub fn decoder_factory(app_id: String, display: Rect) -> Arc<DecoderFactory> {
             presented: 0,
             stats: Stats::new(),
             lag_window: (Instant::now(), 0, 0),
+            picture: PictureWindow::new(Instant::now()),
             hdr: None,
             tuning: (tuning_changed(), Instant::now()),
         }) as Box<dyn VideoDecoder>)

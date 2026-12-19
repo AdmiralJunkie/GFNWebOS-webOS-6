@@ -18,6 +18,7 @@ mod video;
 pub mod sim;
 #[cfg(all(feature = "sim-video", target_os = "macos"))]
 pub mod vt;
+mod picture_window;
 #[cfg(all(target_os = "linux", target_arch = "arm"))]
 pub mod starfish;
 
@@ -45,6 +46,29 @@ pub fn display_lag_ms() -> Option<i64> {
 #[cfg_attr(not(all(target_os = "linux", target_arch = "arm")), allow(dead_code))]
 fn set_display_lag_ms(ms: Option<i64>) {
     DISPLAY_LAG_MS.store(ms.unwrap_or(-1), Ordering::Relaxed);
+}
+
+/// What the TV's decoder did with the stream over the last second. Only Starfish reports it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PictureStats {
+    /// Frames the video pipeline put out for display (its own count), per second.
+    pub shown: u32,
+    /// Frames the pipeline dropped instead, per second.
+    pub dropped: u32,
+    /// Frames that reached the decoder more than half a frame late, per second: each one makes the
+    /// screen show the previous picture again, which is felt as a stutter.
+    pub late: u32,
+}
+
+static PICTURE: std::sync::Mutex<Option<PictureStats>> = std::sync::Mutex::new(None);
+
+pub fn picture_stats() -> Option<PictureStats> {
+    *PICTURE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg_attr(not(all(target_os = "linux", target_arch = "arm")), allow(dead_code))]
+fn set_picture_stats(stats: Option<PictureStats>) {
+    *PICTURE.lock().unwrap_or_else(|e| e.into_inner()) = stats;
 }
 
 /// Whether the next stream on the TV plays through NDL instead of Starfish. Chosen per session in

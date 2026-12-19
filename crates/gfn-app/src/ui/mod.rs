@@ -378,6 +378,7 @@ impl App {
                     loss_percent: Some(0.0),
                     decode_ms: Some(0.4),
                     display_lag_ms: Some(48),
+                    picture: Some(gfn_sink::PictureStats { shown: 59, dropped: 0, late: 1 }),
                 });
             }
             "error" => self.account(account::Progress::Failed("catalog.library.list: request timed out".into())),
@@ -1265,7 +1266,7 @@ impl App {
     fn draw_stats(&mut self, window: &mut Window) {
         let rows = stats_rows(self.profile.as_ref(), self.stats.as_ref());
         // Below the start hint, which is centred along the top.
-        let (x, y, w) = (40.0, 130.0, 620.0);
+        let (x, y, w) = (40.0, 130.0, 720.0);
         let (line, size) = (40.0, 26.0);
         let p = &mut self.painter;
         p.round_rect(window, Rect::new(x, y, w, 32.0 + rows.len() as f32 * line), 16.0, [20, 22, 26, 210]);
@@ -1926,7 +1927,16 @@ fn stats_rows(profile: Option<&Profile>, stats: Option<&Stats>) -> Vec<(&'static
             rows.push((tr!("Server", "Servidor"), server.join(" · "), false));
         }
     }
-    rows.push((tr!("Frame rate", "Cuadros por segundo"), number(stats.fps, 1, "fps"), false));
+    match stats.picture {
+        // The TV's own counts: what arrives is not always what it shows.
+        Some(picture) => {
+            rows.push((tr!("Frames arriving", "Cuadros que llegan"), number(stats.fps, 0, "fps"), false));
+            let short = stats.fps.is_some_and(|fps| f64::from(picture.shown) + 2.0 < fps);
+            rows.push((tr!("Frames the TV shows", "Cuadros que muestra la TV"), format!("{} fps", picture.shown), short));
+            rows.push((tr!("Late frames", "Cuadros tarde"), format!("{} /s", picture.late + picture.dropped), picture.late + picture.dropped > 2));
+        }
+        None => rows.push((tr!("Frame rate", "Cuadros por segundo"), number(stats.fps, 1, "fps"), false)),
+    }
     let mut bitrate = number(stats.bitrate_mbps, 1, "Mbps");
     if let (Some(_), Some(max)) = (stats.bitrate_mbps, profile.and_then(|p| p.max_bitrate_mbps)) {
         bitrate = format!("{} / {max:.0} Mbps", number(stats.bitrate_mbps, 1, "").trim_end());
@@ -1935,7 +1945,10 @@ fn stats_rows(profile: Option<&Profile>, stats: Option<&Stats>) -> Vec<(&'static
     rows.push(("Ping", number(stats.ping_ms, 0, "ms"), stats.ping_ms.is_some_and(|ms| ms > 50.0)));
     rows.push((tr!("Jitter", "Variación"), number(stats.jitter_ms, 1, "ms"), stats.jitter_ms.is_some_and(|ms| ms > 10.0)));
     rows.push((tr!("Packet loss", "Paquetes perdidos"), number(stats.loss_percent, 1, "%"), stats.loss_percent.is_some_and(|p| p >= 1.0)));
-    rows.push((tr!("Decode", "Decodificación"), number(stats.decode_ms, 1, "ms"), false));
+    // On the TV this only times handing the frame over; the decoding is part of the display lag.
+    if stats.display_lag_ms.is_none() {
+        rows.push((tr!("Decode", "Decodificación"), number(stats.decode_ms, 1, "ms"), false));
+    }
     if TV || stats.display_lag_ms.is_some() {
         let lag = stats.display_lag_ms.map(|ms| ms as f64);
         rows.push((tr!("Display lag", "Retraso de pantalla"), number(lag, 0, "ms"), lag.is_some_and(|ms| ms > 100.0)));
