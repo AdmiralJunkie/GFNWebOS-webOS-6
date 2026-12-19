@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gfn_sdl::InputEvent;
-use opennow_streamer_platform_webos::{CapturedInput, CapturedInputQueue, RemoteCursor, RemoteCursorState};
+use opennow_streamer_platform_webos::{CapturedInput, CapturedInputQueue, CapturedInputSample, RemoteCursor, RemoteCursorState};
 use opennow_streamer_protocol::text_input::TextInputError;
 
 use gamepad::Gamepads;
@@ -67,6 +67,8 @@ pub struct InputCapture {
     /// A Ctrl+Alt release swallows the matching key-ups so the game never sees half a chord.
     swallowed: Vec<i32>,
     gamepads: Gamepads,
+    /// When the kernel took in the controller event being handled, if its reader said.
+    event_at: Option<Instant>,
     last_keepalive: Instant,
     typing: VecDeque<Typed>,
     /// Set while the controller and the remote's arrows move a mouse instead of reaching the game.
@@ -87,6 +89,7 @@ impl InputCapture {
             pressed_buttons: 0,
             swallowed: Vec::new(),
             gamepads: Gamepads::default(),
+            event_at: None,
             last_keepalive: Instant::now(),
             typing: VecDeque::new(),
             mouse: None,
@@ -276,12 +279,18 @@ impl InputCapture {
         self.queue.push(CapturedInput::Key { virtual_key, modifiers, pressed: false });
     }
 
+    /// Says when the kernel took in the controller event handed over next, so the server is told
+    /// that time rather than when this thread got round to it.
+    pub fn controller_event_at(&mut self, at: Instant) {
+        self.event_at = Some(at);
+    }
+
     /// Call once per main-loop iteration: re-sends controller state the server times out without.
     pub fn tick(&mut self) {
         self.flush_typing();
         self.move_mouse();
-        for input in self.gamepads.moved() {
-            self.queue.push(input);
+        for (input, captured_at) in self.gamepads.moved() {
+            self.queue.push_sample(CapturedInputSample { input, captured_at });
         }
         if self.last_keepalive.elapsed() >= KEEPALIVE {
             self.last_keepalive = Instant::now();
@@ -327,6 +336,7 @@ impl InputCapture {
 
     /// `window_size` is in window coordinates (what mouse events use).
     pub fn handle(&mut self, event: InputEvent, window_size: (u32, u32)) {
+        let event_at = self.event_at.take();
         if self.mouse_event(&event) {
             return;
         }
@@ -352,12 +362,14 @@ impl InputCapture {
                 });
             }
             InputEvent::ControllerButton { instance_id, button, pressed } => {
+                let captured_at = event_at.unwrap_or_else(Instant::now);
                 if let Some(input) = self.gamepads.button(instance_id, button, pressed) {
-                    self.queue.push(input);
+                    self.queue.push_sample(CapturedInputSample { input, captured_at });
                 }
             }
             InputEvent::ControllerAxis { instance_id, axis, value } => {
-                self.gamepads.axis(instance_id, axis, value);
+                let at = event_at.unwrap_or_else(Instant::now);
+                self.gamepads.axis(instance_id, axis, value, at);
             }
             _ => {}
         }

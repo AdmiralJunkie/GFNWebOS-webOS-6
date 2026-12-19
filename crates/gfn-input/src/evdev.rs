@@ -15,10 +15,10 @@ use crate::rumble::Command;
 pub enum PadEvent {
     Added { id: i32, name: String },
     Removed { id: i32 },
-    /// `SDL_GameControllerButton` numbering.
-    Button { id: i32, button: u8, pressed: bool },
+    /// `SDL_GameControllerButton` numbering. `at` is when the kernel took the event in.
+    Button { id: i32, button: u8, pressed: bool, at: std::time::Instant },
     /// `SDL_GameControllerAxis` numbering.
-    Axis { id: i32, axis: u8, value: i16 },
+    Axis { id: i32, axis: u8, value: i16, at: std::time::Instant },
 }
 
 /// Background reader of every connected controller. Inert off Linux.
@@ -58,6 +58,11 @@ impl Pads {
 
     pub fn try_recv(&self) -> Option<PadEvent> {
         self.events.try_recv().ok()
+    }
+
+    /// Waits up to `timeout` for the next event, waking the moment one comes.
+    pub fn wait(&self, timeout: Duration) -> Option<PadEvent> {
+        self.events.recv_timeout(timeout).ok()
     }
 }
 
@@ -244,6 +249,8 @@ mod linux {
     }
     /// `_IOW('E', 0x90, int)`
     const EVIOCGRAB: u32 = (1 << 30) | (4 << 16) | ((b'E' as u32) << 8) | 0x90;
+    /// Stamps the device's events with this clock instead of the wall clock.
+    const EVIOCSCLOCKID: u32 = (1 << 30) | (4 << 16) | ((b'E' as u32) << 8) | 0xa0;
 
     struct Pad {
         id: i32,
@@ -253,6 +260,8 @@ mod linux {
         /// (min, max) per mapped axis.
         ranges: HashMap<u16, (i32, i32)>,
         hat: (i32, i32),
+        /// Whether the kernel stamps its events with the monotonic clock, as `Instant` counts.
+        monotonic: bool,
     }
 
     impl Drop for Pad {
@@ -393,12 +402,13 @@ mod linux {
         // Without the grab the TV's own input handling may also act on the controller (as
         // arrow keys and OK), which would reach a game twice.
         let grabbed = unsafe { libc::ioctl(fd, EVIOCGRAB as _, 1 as libc::c_int) } == 0;
+        let monotonic = unsafe { libc::ioctl(fd, EVIOCSCLOCKID as _, &libc::CLOCK_MONOTONIC) } == 0;
         eprintln!(
             "evdev: {node} \"{name}\" {vendor:04x}:{product:04x} layout={} grabbed={grabbed} keys={:x?} abs={:x?} ranges={:?}",
             layout.name, keys, abs, ranges
         );
         let target = rumble_node(node, fd);
-        Some((Pad { id, fd, node: node.to_owned(), layout, ranges, hat: (0, 0) }, target))
+        Some((Pad { id, fd, node: node.to_owned(), layout, ranges, hat: (0, 0), monotonic }, target))
     }
 
     /// Reads what is queued; false once the device is gone.
@@ -414,12 +424,30 @@ mod linux {
                 return false;
             }
             for event in &events[..read as usize / SIZE] {
-                translate(pad, event.type_, event.code, event.value, sender);
+                let at = taken_in(&event.time, pad.monotonic);
+                translate(pad, event.type_, event.code, event.value, at, sender);
             }
         }
     }
 
-    fn translate(pad: &mut Pad, kind: u16, code: u16, value: i32, sender: &Sender<PadEvent>) {
+    /// When the kernel took an event in, from its timestamp. A stamp more than a second old (the
+    /// wall clock changed) counts as now.
+    fn taken_in(time: &libc::timeval, monotonic: bool) -> Instant {
+        let now = Instant::now();
+        let mut clock: libc::timespec = unsafe { std::mem::zeroed() };
+        let id = if monotonic { libc::CLOCK_MONOTONIC } else { libc::CLOCK_REALTIME };
+        if unsafe { libc::clock_gettime(id, &mut clock) } != 0 {
+            return now;
+        }
+        let clock = Duration::new(clock.tv_sec as u64, clock.tv_nsec as u32);
+        let stamp = Duration::new(time.tv_sec as u64, (time.tv_usec as u32).saturating_mul(1000));
+        match clock.checked_sub(stamp) {
+            Some(age) if age < Duration::from_secs(1) => now.checked_sub(age).unwrap_or(now),
+            _ => now,
+        }
+    }
+
+    fn translate(pad: &mut Pad, kind: u16, code: u16, value: i32, at: Instant, sender: &Sender<PadEvent>) {
         let id = pad.id;
         match kind {
             EV_SYN if code == SYN_REPORT => return,
@@ -428,9 +456,9 @@ mod linux {
                     return;
                 }
                 if let Some(&button) = pad.layout.buttons.get(&code) {
-                    let _ = sender.send(PadEvent::Button { id, button, pressed: value != 0 });
+                    let _ = sender.send(PadEvent::Button { id, button, pressed: value != 0, at });
                 } else if let Some(&axis) = pad.layout.trigger_buttons.get(&code) {
-                    let _ = sender.send(PadEvent::Axis { id, axis, value: if value != 0 { i16::MAX } else { 0 } });
+                    let _ = sender.send(PadEvent::Axis { id, axis, value: if value != 0 { i16::MAX } else { 0 }, at });
                 }
             }
             EV_ABS => {
@@ -438,18 +466,18 @@ mod linux {
                 let (min, max) = pad.ranges.get(&code).copied().unwrap_or((-32768, 32767));
                 match target {
                     Target::Stick(axis) => {
-                        let _ = sender.send(PadEvent::Axis { id, axis, value: stick(value, min, max) });
+                        let _ = sender.send(PadEvent::Axis { id, axis, value: stick(value, min, max), at });
                     }
                     Target::Trigger(axis) => {
-                        let _ = sender.send(PadEvent::Axis { id, axis, value: trigger(value, min, max) });
+                        let _ = sender.send(PadEvent::Axis { id, axis, value: trigger(value, min, max), at });
                     }
                     Target::HatX => {
                         let old = std::mem::replace(&mut pad.hat.0, value.signum());
-                        hat(id, old, value.signum(), layout::SDL_LEFT, layout::SDL_RIGHT, sender);
+                        hat(id, old, value.signum(), (layout::SDL_LEFT, layout::SDL_RIGHT), at, sender);
                     }
                     Target::HatY => {
                         let old = std::mem::replace(&mut pad.hat.1, value.signum());
-                        hat(id, old, value.signum(), layout::SDL_UP, layout::SDL_DOWN, sender);
+                        hat(id, old, value.signum(), (layout::SDL_UP, layout::SDL_DOWN), at, sender);
                     }
                 }
             }
@@ -457,16 +485,16 @@ mod linux {
         }
     }
 
-    fn hat(id: i32, old: i32, new: i32, negative: u8, positive: u8, sender: &Sender<PadEvent>) {
+    fn hat(id: i32, old: i32, new: i32, (negative, positive): (u8, u8), at: Instant, sender: &Sender<PadEvent>) {
         if old == new {
             return;
         }
         let button = |direction| if direction < 0 { negative } else { positive };
         if old != 0 {
-            let _ = sender.send(PadEvent::Button { id, button: button(old), pressed: false });
+            let _ = sender.send(PadEvent::Button { id, button: button(old), pressed: false, at });
         }
         if new != 0 {
-            let _ = sender.send(PadEvent::Button { id, button: button(new), pressed: true });
+            let _ = sender.send(PadEvent::Button { id, button: button(new), pressed: true, at });
         }
     }
 

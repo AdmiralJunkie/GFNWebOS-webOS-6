@@ -48,6 +48,10 @@ pub const TV: bool = cfg!(all(target_os = "linux", target_arch = "arm"));
 
 /// The main loop's sleep during a TV stream: the controller keepalive interval.
 const STREAM_WAIT_MS: u32 = 100;
+/// How often the TV's main loop looks at SDL while it waits on the controllers instead. The TV's
+/// SDL (2.0.4) waits in steps of 10 ms whatever it is woken by, which held each controller event
+/// 5 ms on average; the controllers' own queue wakes the loop at once.
+const SDL_LOOK_EVERY: std::time::Duration = std::time::Duration::from_millis(10);
 /// The Magic Remote's pointer hides after this long without motion; LG's SDL defaults to five
 /// minutes, which leaves it over the library while browsing with the arrow keys or a pad.
 const CURSOR_SLEEP_MS: &str = "3000";
@@ -323,7 +327,15 @@ fn run(args: &[String]) -> Result<(), String> {
             (true, false) if TV && !input.mouse_moving() => STREAM_WAIT_MS,
             _ => 8,
         };
-        let mut next = if idle_wait == 0 { gfn_sdl::poll_event() } else { gfn_sdl::wait_event(idle_wait) };
+        let mut held = None;
+        let mut next = match (&pads, idle_wait) {
+            (_, 0) => gfn_sdl::poll_event(),
+            (Some(pads), _) if TV => {
+                held = pads.wait(SDL_LOOK_EVERY.min(std::time::Duration::from_millis(idle_wait.into())));
+                gfn_sdl::poll_event()
+            }
+            _ => gfn_sdl::wait_event(idle_wait),
+        };
         while let Some(event) = next {
             match event {
                 Some(InputEvent::Quit) => {
@@ -364,18 +376,20 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             next = gfn_sdl::poll_event();
         }
-        while let Some(event) = pads.as_ref().and_then(|pads| pads.try_recv()) {
+        while let Some(event) = held.take().or_else(|| pads.as_ref().and_then(|pads| pads.try_recv())) {
             match event {
                 PadEvent::Added { id, name } => {
                     println!("controller connected: {name}");
                     input.controller_connected(id);
                 }
                 PadEvent::Removed { id } => input.controller_disconnected(id),
-                PadEvent::Button { id, button, pressed } => {
+                PadEvent::Button { id, button, pressed, at } => {
+                    input.controller_event_at(at);
                     controller_use.button(pressed);
                     app.event(InputEvent::ControllerButton { instance_id: id, button, pressed }, &mut input, &window);
                 }
-                PadEvent::Axis { id, axis, value } => {
+                PadEvent::Axis { id, axis, value, at } => {
+                    input.controller_event_at(at);
                     controller_use.axis(value);
                     app.event(InputEvent::ControllerAxis { instance_id: id, axis, value }, &mut input, &window);
                 }

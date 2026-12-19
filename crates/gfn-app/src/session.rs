@@ -109,6 +109,9 @@ pub struct Stats {
     pub display_lag_ms: Option<i64>,
     /// What the TV's decoder did with the frames, where it says.
     pub picture: Option<gfn_sink::PictureStats>,
+    /// From the system taking in a controller event to the app sending it, over the last second:
+    /// average and longest. None without controller input in that second.
+    pub input_delay_ms: Option<(f64, f64)>,
 }
 
 impl Stats {
@@ -123,6 +126,7 @@ impl Stats {
             decode_ms: number("decodeTimeMs"),
             display_lag_ms: gfn_sink::display_lag_ms(),
             picture: gfn_sink::picture_stats(),
+            input_delay_ms: number("inputDelayMs").zip(number("inputDelayMaxMs")),
         }
     }
 }
@@ -142,8 +146,9 @@ impl Stats {
     fn log_line(&self) -> String {
         let show = |value: Option<f64>| value.map_or_else(|| "?".to_owned(), |v| format!("{v:.1}"));
         let picture = self.picture.map_or_else(String::new, |p| format!(" shown={} dropped={} late={}", p.shown, p.dropped, p.late));
+        let input = self.input_delay_ms.map_or_else(String::new, |(average, max)| format!(" input={average:.1}ms input-max={max:.1}ms"));
         format!(
-            "stats: ping={}ms jitter={}ms loss={}% bitrate={}Mbps fps={} decode={}ms display-lag={}ms{picture}",
+            "stats: ping={}ms jitter={}ms loss={}% bitrate={}Mbps fps={} decode={}ms display-lag={}ms{picture}{input}",
             show(self.ping_ms),
             show(self.jitter_ms),
             show(self.loss_percent),

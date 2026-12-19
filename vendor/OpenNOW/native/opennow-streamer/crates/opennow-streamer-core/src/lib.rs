@@ -2422,6 +2422,7 @@ fn flush_nvst_telemetry<R: NvstSessionResources>(
     }
     state.peak_bitrate_mbps = state.peak_bitrate_mbps.max(bitrate_mbps);
     let network = resources.network_metrics();
+    let input_delay = take_input_delay();
     let _ = output.send(event(
         "telemetry",
         json!({
@@ -2430,6 +2431,8 @@ fn flush_nvst_telemetry<R: NvstSessionResources>(
             "receiveBitrateMbps": receive_bitrate_mbps,
             "peakBitrateMbps": state.peak_bitrate_mbps,
             "pingMs": resources.ping_ms(),
+            "inputDelayMs": input_delay.map(|delay| delay.0),
+            "inputDelayMaxMs": input_delay.map(|delay| delay.1),
             "jitterMs": network.map(|metrics| metrics.0),
             "packetLossPercent": network.map(|metrics| metrics.1),
             "frameStageTimings": frame_stage_timings_event(resources.frame_stage_timings()),
@@ -2644,6 +2647,61 @@ fn forward_nvst_captured_input<R: NvstSessionResources>(
     resources.send_captured_input(captured_input_packet(input, timestamp_us))
 }
 
+/// From a controller report's capture to its send, for reports that change something (the
+/// keepalives that repeat the last report are left out), gathered for each telemetry window.
+#[derive(Default)]
+struct InputDelay {
+    last: [Option<CapturedInput>; 4],
+    sum_us: u64,
+    count: u64,
+    max_us: u64,
+}
+
+static INPUT_DELAY: Mutex<InputDelay> = Mutex::new(InputDelay {
+    last: [None, None, None, None],
+    sum_us: 0,
+    count: 0,
+    max_us: 0,
+});
+
+impl InputDelay {
+    fn record(&mut self, input: &CapturedInput, delay: Duration) {
+        let CapturedInput::Gamepad { controller_id, .. } = input else {
+            return;
+        };
+        let Some(last) = self.last.get_mut(usize::from(*controller_id)) else {
+            return;
+        };
+        if last.as_ref() == Some(input) {
+            return;
+        }
+        *last = Some(input.clone());
+        let us = u64::try_from(delay.as_micros()).unwrap_or(u64::MAX);
+        self.sum_us = self.sum_us.saturating_add(us);
+        self.count += 1;
+        self.max_us = self.max_us.max(us);
+    }
+
+    /// The window's average and longest delay in milliseconds, then a fresh window.
+    fn take(&mut self) -> Option<(f64, f64)> {
+        let result = (self.count > 0)
+            .then(|| (self.sum_us as f64 / self.count as f64 / 1_000.0, self.max_us as f64 / 1_000.0));
+        (self.sum_us, self.count, self.max_us) = (0, 0, 0);
+        result
+    }
+}
+
+fn record_input_delay(input: &CapturedInput, captured_at: Instant) {
+    INPUT_DELAY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .record(input, captured_at.elapsed());
+}
+
+fn take_input_delay() -> Option<(f64, f64)> {
+    INPUT_DELAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+}
+
 fn forward_nvst_captured_sample<R: NvstSessionResources>(
     resources: &R,
     sample: CapturedInputSample,
@@ -2666,6 +2724,7 @@ fn forward_nvst_captured_sample<R: NvstSessionResources>(
         .checked_duration_since(state.input_origin)
         .unwrap_or_default();
     let timestamp_us = u64::try_from(captured.as_micros()).unwrap_or(u64::MAX);
+    record_input_delay(&sample.input, sample.captured_at);
     if let CapturedInput::Text(text) = sample.input {
         return resources.send_captured_text(text, timestamp_us);
     }
@@ -4290,6 +4349,29 @@ mod tests {
             720
         );
         assert_eq!(inputs[2].len(), 26);
+    }
+
+    #[test]
+    fn controller_delay_counts_reports_that_change_something() {
+        let report = |buttons| CapturedInput::Gamepad {
+            controller_id: 1,
+            bitmap: 0x0202,
+            buttons,
+            left_trigger: 0,
+            right_trigger: 0,
+            left_stick_x: 0,
+            left_stick_y: 0,
+            right_stick_x: 0,
+            right_stick_y: 0,
+        };
+        let mut delay = InputDelay::default();
+        delay.record(&report(1), Duration::from_millis(2));
+        // A keepalive repeats the last report.
+        delay.record(&report(1), Duration::from_micros(10));
+        delay.record(&report(0), Duration::from_millis(4));
+        delay.record(&CapturedInput::MouseMove { delta_x: 1, delta_y: 0 }, Duration::from_millis(50));
+        assert_eq!(delay.take(), Some((3.0, 4.0)));
+        assert_eq!(delay.take(), None);
     }
 
     #[test]

@@ -379,6 +379,7 @@ impl App {
                     decode_ms: Some(0.4),
                     display_lag_ms: Some(48),
                     picture: Some(gfn_sink::PictureStats { shown: 59, dropped: 0, late: 1 }),
+                    input_delay_ms: Some((1.4, 3.0)),
                 });
             }
             "error" => self.account(account::Progress::Failed("catalog.library.list: request timed out".into())),
@@ -1943,6 +1944,11 @@ fn stats_rows(profile: Option<&Profile>, stats: Option<&Stats>) -> Vec<(&'static
     }
     rows.push(("Bitrate", bitrate, false));
     rows.push(("Ping", number(stats.ping_ms, 0, "ms"), stats.ping_ms.is_some_and(|ms| ms > 50.0)));
+    // Shown once a controller is used: how long the app held each press before sending it.
+    if let Some((average, max)) = stats.input_delay_ms {
+        let value = trf!("{average:.1} ms · max {max:.0} ms", "{average:.1} ms · máx. {max:.0} ms");
+        rows.push((tr!("Controller delay", "Retraso del mando"), value, average > 20.0));
+    }
     rows.push((tr!("Jitter", "Variación"), number(stats.jitter_ms, 1, "ms"), stats.jitter_ms.is_some_and(|ms| ms > 10.0)));
     rows.push((tr!("Packet loss", "Paquetes perdidos"), number(stats.loss_percent, 1, "%"), stats.loss_percent.is_some_and(|p| p >= 1.0)));
     // On the TV this only times handing the frame over; the decoding is part of the display lag.
