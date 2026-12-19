@@ -26,10 +26,12 @@ use crate::settings::{self, StreamSettings};
 use crate::{TV, Update, Updates};
 
 mod detail;
+mod diagnostics;
 mod library;
 mod profiles;
 mod update;
 
+use diagnostics::Diagnostics;
 use library::{Art, Library};
 use profiles::Profiles;
 use update::Notes;
@@ -207,6 +209,8 @@ pub struct App {
     regions: Vec<Region>,
     /// The signed-in account's membership, once the service says.
     plan: Option<account::Plan>,
+    /// The Diagnostics window, open over Settings.
+    diagnostics: Option<Diagnostics>,
     /// The language the library was loaded in.
     library_language: Language,
     runtime: MediaRuntime,
@@ -287,6 +291,7 @@ impl App {
             sign_in_cancel: None,
             regions: Vec::new(),
             plan: None,
+            diagnostics: None,
             library_language: lang::current(),
             runtime,
             updates,
@@ -410,6 +415,15 @@ impl App {
                 self.screen = Screen::Settings;
                 self.settings_tab = SettingsTab::Account;
             }
+            "diagnostics" => {
+                self.provider = "Digevo".into();
+                self.plan = Some(preview_plan());
+                self.screen = Screen::Settings;
+                self.settings_tab = SettingsTab::General;
+                self.settings_on_tabs = false;
+                self.settings_focus = 1;
+                self.diagnostics = Some(Diagnostics::preview());
+            }
             "accounts" => {
                 self.preview_library(false);
                 self.provider = "Digevo".into();
@@ -446,7 +460,7 @@ impl App {
             }
             other => {
                 return Err(format!(
-                    "--preview {other}: one of signin, provider, accounts, queue, launching, conflict, menu, stats, keyboard, error, library-failed, controllers, settings, account, library, genres, detail, viewer, update, notes, installing, manual-update, failed-update"
+                    "--preview {other}: one of signin, provider, accounts, queue, launching, conflict, menu, stats, keyboard, error, library-failed, controllers, settings, account, diagnostics, library, genres, detail, viewer, update, notes, installing, manual-update, failed-update"
                 ));
             }
         }
@@ -898,6 +912,12 @@ impl App {
 
     fn nav(&mut self, nav: Nav) {
         self.dirty = true;
+        if self.diagnostics.is_some() {
+            if matches!(nav, Nav::Back | Nav::Select) {
+                self.diagnostics = None;
+            }
+            return;
+        }
         if self.notes.is_some() {
             self.notes_nav(nav);
             return;
@@ -1061,6 +1081,9 @@ impl App {
     }
 
     fn hover(&mut self) {
+        if self.diagnostics.is_some() {
+            return;
+        }
         if self.notes.is_some() {
             self.notes_hover();
             return;
@@ -1102,6 +1125,10 @@ impl App {
 
     fn click(&mut self) {
         self.dirty = true;
+        if self.diagnostics.is_some() {
+            self.diagnostics = None;
+            return;
+        }
         if self.notes.is_some() {
             self.notes_click();
             return;
@@ -1174,6 +1201,7 @@ impl App {
     /// show under the UI; `captured` whether the stream currently owns keyboard and mouse.
     pub fn render(&mut self, window: &mut Window, video: bool, captured: bool) -> bool {
         self.offer_update();
+        self.poll_diagnostics();
         let moving = self.animate();
         let shoot = self.screenshot.as_ref().is_some_and(|(at, _)| Instant::now() >= *at);
         if !self.dirty && !moving && !shoot {
@@ -1194,6 +1222,7 @@ impl App {
         self.draw_profiles(window);
         self.draw_menu(window);
         self.draw_notes(window);
+        self.draw_diagnostics(window);
         if shoot {
             self.save_screenshot(window);
         }
@@ -1627,11 +1656,18 @@ enum SettingRow {
     Launcher,
     TvGameMode,
     Vibration,
+    Diagnostics,
 }
 
 impl SettingRow {
+    /// Opens a window rather than changing a value.
+    fn opens(self) -> bool {
+        matches!(self, Self::Diagnostics)
+    }
+
     fn label(self) -> &'static str {
         match self {
+            Self::Diagnostics => tr!("Diagnostics", "Diagnóstico"),
             // In both, for someone who landed in the one they cannot read.
             Self::Language => tr!("Language  ·  Idioma", "Idioma  ·  Language"),
             Self::Resolution => tr!("Resolution", "Resolución"),
@@ -1649,6 +1685,7 @@ impl SettingRow {
 
     fn help(self) -> &'static str {
         match self {
+            Self::Diagnostics => tr!("Makes a report of the app's last runs, your TV and your settings, to send to the developer if something goes wrong. Your phone downloads it with a QR code.", "Crea un informe de las últimas ejecuciones de la app, tu TV y tus ajustes, para enviarlo al desarrollador si algo falla. Tu celular lo descarga con un código QR."),
             Self::Language => tr!("Language of the app and your games.", "Idioma de la app y de tus juegos."),
             Self::Resolution => tr!("The picture size the server streams. 1440p and 4K need a membership that includes them; otherwise the server picks the closest size it allows.", "El tamaño de imagen que envía el servidor. 1440p y 4K requieren una membresía que los incluya; si no, el servidor usa el más cercano que permita."),
             Self::FrameRate => tr!("Frames per second. 120 fps shows the picture sooner, even on a 60 Hz TV. Only what your TV can play at this resolution is offered; the membership and the game can lower it.", "La fluidez de la imagen. 120 fps muestra la imagen antes, incluso en una TV de 60 Hz. Solo se ofrece lo que tu TV puede reproducir en esta resolución; la membresía y el juego pueden bajarlo."),
@@ -1689,7 +1726,7 @@ impl SettingsTab {
         match self {
             Self::Picture => &[SettingRow::Resolution, SettingRow::FrameRate, SettingRow::Bitrate, SettingRow::Codec, SettingRow::Hdr, SettingRow::Player],
             Self::Play => &[SettingRow::Region, SettingRow::Launcher, SettingRow::TvGameMode, SettingRow::Vibration],
-            Self::General => &[SettingRow::Language],
+            Self::General => &[SettingRow::Language, SettingRow::Diagnostics],
             Self::Account => &[],
         }
     }
@@ -1817,6 +1854,7 @@ impl App {
     fn setting_value(&self, row: SettingRow) -> String {
         let s = &self.stream_settings;
         match row {
+            SettingRow::Diagnostics => tr!("Create a report", "Crear un informe").to_owned(),
             SettingRow::Language => s.language.name().to_owned(),
             SettingRow::Resolution => settings::RESOLUTIONS
                 .iter()
@@ -1854,6 +1892,7 @@ impl App {
         let before = self.stream_settings.clone();
         let s = &mut self.stream_settings;
         match row {
+            SettingRow::Diagnostics => return,
             SettingRow::Language => {
                 s.language = next(&Language::ALL, s.language, forward, wrap);
                 lang::set(s.language);
@@ -1958,6 +1997,11 @@ impl App {
             self.settings_on_tabs = true;
             return;
         };
+        match (row, nav) {
+            (SettingRow::Diagnostics, Nav::Select | Nav::Right) => return self.open_diagnostics(),
+            (row, Nav::Left | Nav::Right) if row.opens() => return,
+            _ => {}
+        }
         match nav {
             Nav::Up if focus == 0 => self.settings_on_tabs = true,
             Nav::Up => self.settings_focus = focus - 1,
@@ -2019,12 +2063,13 @@ impl App {
             p.round_rect(window, rect, 16.0, if focused { BUTTON } else { PANEL });
             p.text(window, row.label(), rect.x + 40.0, rect.y + 19.0, 32.0, TEXT, true, Align::Left);
             let value_x = settings_value_x(rect);
-            if focused {
+            if focused && !row.opens() {
                 p.text(window, "‹", value_x - SETTINGS_ARROW, rect.y + 14.0, 36.0, ACCENT, true, Align::Center);
                 p.text(window, "›", value_x + SETTINGS_ARROW, rect.y + 14.0, 36.0, ACCENT, true, Align::Center);
             }
             let value = p.fit(value, 32.0, true, 2.0 * SETTINGS_ARROW - 60.0);
-            p.text(window, &value, value_x, rect.y + 19.0, 32.0, if focused { TEXT } else { DIM }, true, Align::Center);
+            let shown = if row.opens() && focused { format!("{value}  ›") } else { value };
+            p.text(window, &shown, value_x, rect.y + 19.0, 32.0, if focused { TEXT } else { DIM }, true, Align::Center);
             below = rect.y + rect.h;
         }
         for (slot, (label, value)) in account.iter().enumerate() {
@@ -2043,7 +2088,7 @@ impl App {
         } else if !on_tabs {
             let row = rows[focus];
             let used = p.paragraph(window, row.help(), Rect::new(MARGIN, help_y, SETTINGS_W, 160.0), 28.0, DIM, Align::Left);
-            if row != SettingRow::Language {
+            if !row.opens() && row != SettingRow::Language {
                 p.text(window, tr!("Changes apply to the next game you start.", "Los cambios se aplican al próximo juego que inicies."), MARGIN, help_y + used + 24.0, 28.0, TEXT, false, Align::Left);
             }
         }

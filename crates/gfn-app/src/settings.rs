@@ -266,7 +266,7 @@ impl StreamSettings {
         std::fs::write(path, json).map_err(|e| format!("{}: {e}", path.display()))
     }
 
-    fn to_json(&self) -> Value {
+    pub fn to_json(&self) -> Value {
         json!({
             "resolution": self.resolution,
             "fps": self.fps,

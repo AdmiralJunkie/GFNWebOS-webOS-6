@@ -60,7 +60,7 @@ impl Bus {
 
 /// One call that answers once, made on a bus connection the process keeps for such calls (a
 /// process has few bus users to give out). An answer without `"returnValue": true` is an error.
-pub(crate) fn request(uri: &str, payload: &Value, timeout: Duration) -> Result<Value, String> {
+pub fn request(uri: &str, payload: &Value, timeout: Duration) -> Result<Value, String> {
     static CONNECTION: OnceLock<Result<Mutex<(Bus, Receiver<Reply>)>, String>> = OnceLock::new();
     let connection = CONNECTION.get_or_init(|| {
         let (replies_tx, replies) = channel();

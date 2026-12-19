@@ -23,6 +23,7 @@ mod applog;
 mod art;
 mod bluetooth;
 mod crash;
+mod diagnostics;
 mod gfx;
 mod install;
 mod lang;
