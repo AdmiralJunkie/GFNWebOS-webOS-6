@@ -124,9 +124,10 @@ with sample data. Game names and artwork belong to their owners, see the
 - **4K at 60 fps** and **1080p at 120 fps**, where the membership and the game offer them: at 120 fps
   the picture reaches the screen about 20 ms sooner, even on a 60 Hz TV.
 - Settings in sections: **Picture** (resolution from 720p to 4K, 30/60/120 fps, bitrate from 10 to 75
-  Mbps, 50 by default, codec, HDR, video player), **Play** (server region per provider, Steam in Big
-  Picture or desktop mode, the TV's Game mode, controller vibration), **General** (language,
-  diagnostics) and **My account**. Only what your TV's decoder can play and your membership includes
+  Mbps, 50 by default, codec, HDR, video player), **Play** (server region per provider, with each
+  region's ping and, on Automatic, which one has the lowest ping now, Steam in Big Picture or desktop
+  mode, the TV's Game mode, controller vibration), **General** (language, diagnostics) and **My
+  account**. Only what your TV's decoder can play and your membership includes
   is offered.
 - **My account**: the membership, the play time left, when the period ends and the best picture it
   includes.
@@ -148,7 +149,8 @@ with sample data. Game names and artwork belong to their owners, see the
   move the pointer, A clicks, B right-clicks, the right stick scrolls.
 - The **Magic Remote** as a mouse, scaled to the stream's resolution; the pointer hides when idle.
 - **Colour keys**: Red for stats, Green for the on-screen keyboard (or Play in the library), Blue for
-  right-click.
+  right-click. Letters, numbers and symbols from the on-screen keyboard reach the game as key
+  presses, so code boxes that only read keys take them too; accents and ñ go as text.
 - **Vibration** for controllers plugged in by USB cable, with a switch in Settings.
 - The TV stays awake while a controller is in use.
 
@@ -175,16 +177,19 @@ with sample data. Game names and artwork belong to their owners, see the
 GFNwebOS is built for **LG TVs with webOS 4.x** (2018–2019 models), installed in Developer Mode or on
 a rooted TV. That is the only version it is made for and tested on.
 
-**On webOS 5 and newer, compatibility is unknown.** The app may install and still not open, or not
-play, because those versions change how the media pipeline hands out decoders. If you try it, a
-[report](https://github.com/Maurxp/GFNwebOS/issues) with your TV's model and webOS version helps.
+**On webOS 5 and newer, it is being tried.** A user plays on a webOS 23 TV, and since 1.4.1 the app
+reads the video pipeline's messages the way webOS 5 and newer number them
+([technical notes](docs/TECHNICAL-NOTES.md#webos-5-and-newer)). Other models may still not open or
+not play. If you try it, a [report](https://github.com/Maurxp/GFNwebOS/issues) with your TV's model
+and webOS version, and the report from Settings → General → Diagnostics, helps.
 
 | TV | Board | webOS | Status |
 | --- | --- | --- | --- |
 | LG 65UM7400PDA (2019) | k5lp (Realtek) | 4.10.2 | ✅ Main test TV: sign-in, library, streaming in SDR and HDR, 4K60 and 1080p120, controllers, Wi-Fi |
 | LG OLED55C9PLA (2019) | O18 | 4.5 | ✅ Tested by the upstream project, see [technical notes](docs/TECHNICAL-NOTES.md#tested-hardware) |
 | Other models | | 4.x | ❔ Should work; reports are welcome |
-| Any model | | 5 or newer | ❔ Unknown |
+| Challenger LED43HWSMARTBT (not LG) | | webOS 23 (8.4.9) | ⚠️ Reported by a user with 1.3.0: plays 1080p60 in H.265 and AV1 |
+| Other models | | 5 or newer | ❔ Unknown |
 
 > [!NOTE]
 > 2019 TVs with a **Realtek board (k5lp, k3lp)**, such as the UM7400 series, need a **rooted TV** with
@@ -271,11 +276,12 @@ The OpenNOW core can do these, but GFNwebOS doesn't offer them yet:
 
 - Browsing the store catalog, favourites and collections (only your own library is shown).
 - Connecting and syncing Steam, Epic or Ubisoft accounts.
-- The parental PIN, pinging server regions, subscription and play-time details.
+- The parental PIN.
 - Microphone and voice chat; screenshots and recording.
 
-Not tried yet: free-tier accounts (ads in the queue) and most TV models. 4K and 120 fps were tried
-on one TV only ([technical notes](docs/TECHNICAL-NOTES.md#4k-and-120-fps)).
+Free-tier accounts play, as a user reported with Digevo and NVIDIA accounts; most TV models are not
+tried yet. 4K and 120 fps were tried on one TV only
+([technical notes](docs/TECHNICAL-NOTES.md#4k-and-120-fps)).
 Issues and pull requests are welcome: see [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
 
 ## Credits

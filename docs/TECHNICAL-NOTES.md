@@ -20,6 +20,9 @@ and by comparing screen captures.
 - [Controller vibration](#controller-vibration)
 - [Reference frames](#reference-frames)
 - [Storage and updates](#storage-and-updates)
+- [webOS 5 and newer](#webos-5-and-newer)
+- [Typing](#typing)
+- [Server regions](#server-regions)
 - [Memberships](#memberships)
 - [Diagnostics report](#diagnostics-report)
 - [Verifying a fix](#verifying-a-fix)
@@ -402,6 +405,105 @@ sooner than it seems.
   A TV in Developer Mode without root gives the app the same tool and user, but none was at hand.
   Before offering **Update now** the app asks for the list of installed apps, which takes the same
   permission; if that is refused it shows the QR code.
+
+## webOS 5 and newer
+
+The video pipeline tells the app what happens through callbacks, each with a type number, a number
+and a message. On the UM7400 (webOS 4.10) the ones the app uses are 0 (a frame was decoded), 18
+(error), 23 (unloaded), 28 (end of stream), 42 (whether the picture is HDR, in the number: 1 or 0;
+its message is not text), 46 and 47 (how many frames the screen dropped and showed). Type 42 comes
+every few frames: 1,706 times in one session.
+
+webOS 5 numbers them differently. The headers the webOS homebrew community wrote for webOS 5 and
+newer ([webosbrew's `StarfishMediaAPIs.h`](https://github.com/webosbrew/webos-userland/blob/main/include/starfish-media-pipeline/StarfishMediaAPIs.h))
+put end of stream at 28, like webOS 4, but dropped frames at 48, where webOS 4 sends 46; the
+`ss4s` library adds shown frames at 49, where webOS 4 sends 47. Kodi's webOS player reads every type
+after end of stream 2 higher on webOS 4 than it gets it, and only there
+([`MediaPipelineWebOS.cpp`](https://github.com/xbmc/xbmc/blob/master/xbmc/cores/VideoPlayer/MediaPipelineWebOS.cpp)):
+the same shift. So on webOS 5 and newer the app reads a type after 28 as 2 lower, and moves the two
+that have no webOS 4 meaning (29 and 30) out of the way. Read in webOS 4 numbering, those TVs' frame
+counts would have been missed and two other callbacks taken for them, and the HDR change, the TV's
+HDR Game mode and the frames-shown stats would not have worked.
+
+Kodi applies it to every version from 5 up to webOS 26, so the app does too. Which two types webOS 5
+added is written nowhere public, and the HDR callback has no name in any header; webOS 5's 44 is
+the HDR one only if the shift holds that far, which no webOS 5 TV here has shown yet. The log keeps
+each type as sent and, when they differ, as read (`type=44 (webOS 4 type 42)`), so a report from such
+a TV settles it.
+
+The version comes from `sdkVersion` (`luna://com.webos.service.tv.systemproperty/getSystemInfo`:
+`4.10.0` on the UM7400, 8 on webOS 23, 10 on webOS 25), read once as the app starts, long before a
+stream. The log says `webOS: sdk 4.10.0, callbacks in webOS 4 numbering`. If it can't be read, the
+video plane decides: an SDL exported window, which the app uses only where ACB is missing, exists
+from webOS 5 on.
+
+The HDR callback is now logged only when its value changes, not 1,706 times a session, and messages
+that are not text are logged as their length.
+
+## Typing
+
+The on-screen keyboard (the TV's own, opened with the Green key) gives the app what was typed as
+text. The app used to pass all of it to the cloud PC as Unicode text, which the stream carries
+separately from key presses. Windows gives such text to a program as characters, with no key, and
+some fields only listen for keys: the boxes that take one character of a verification code each, as
+in Epic Games' sign-in, stayed empty. A Bluetooth or USB keyboard worked there, because it sends key
+presses.
+
+Now every character a US keyboard has (letters, digits, symbols, space) goes as its key, with Shift
+when it needs it, as a keyboard would type it. The session asks the cloud PC for a US layout (the
+core's `keyboardLayout`, `en-US` unless set), so each key gives the same character on the other side.
+What a US keyboard lacks (accents, ñ, ¿, ¡) still goes as Unicode text, in its place among the keys:
+keys and text share one queue. Backspace and Enter already went as keys.
+
+Tried in Call of Duty's Activision ID box on the UM7400, with the TV's Spanish keyboard: `a`, `7`, `ñ`
+and `B` (with the keyboard's Shift) came out as `a7ñB`, in order. The remote's number keys, which the
+app already sends as digit keys, added `12` after them.
+
+## Server regions
+
+The core asks the provider's server for its regions (`v2/serverInfo`): `gfn-regions` lists their
+names, and each name's entry holds its address. Settings offer every one of them, plus Automatic,
+where the service chooses.
+
+- **Which client asks.** The core asked for the list as a web browser (`nv-client-type: BROWSER`),
+  while it creates sessions as the native client (`NATIVE`, `NVIDIA-CLASSIC`). The service may give
+  each client its own list, so the list is now asked for as the client that plays.
+- **What is left out.** A region named in `gfn-regions` with no address, or with an address the
+  core doesn't trust (not HTTPS, a private address), was dropped without a trace. The log now says
+  so (`regions: left out NAME: untrusted address (HOST)`), and gives the region the service calls
+  local (`local-region`).
+- **Ping.** After the library loads, the app measures how long a TCP connection to each region's
+  server takes (the core's `network.regions.ping`), even when there is only one, and Settings show
+  it beside each region. With Automatic chosen, the help under the row names the region with the
+  lowest ping at that moment (`Lowest ping now: Florida (USA) · 50 ms.`). Automatic still lets the
+  service choose, as before: the note says which region the TV reaches fastest, and in every account
+  tried it was also the region the service calls local. A choice that picked the lowest ping by
+  itself was tried and left out, since it only repeated what Automatic and the note already give.
+  The ping is to the region's server (`us-florida.cloudmatchbeta.nvidiagrid.net` and so on), not to
+  the game PC, so it compares regions; it is not the ping a game will have.
+- **How it is measured.** The core measured every region at once, three connections each, and took
+  their average. On the UM7400 over Wi-Fi, with an NVIDIA account's 24 regions, that put Florida at
+  187 ms behind New Jersey at 80, and Netherlands North at 599 next to Netherlands South at 267: the
+  connections queued behind each other, and one slow one moved the average. Now four regions are
+  measured at a time, each with one connection that finds an address that answers and then five
+  timed ones, and the quickest is kept, since waiting can only add time. The same account then gave
+  Florida 50 ms, Georgia 62, Virginia 73, New Jersey 79, Texas, Ontario and Quebec 83, Europe 146 to
+  190 and Asia 234 to 287, in a few seconds; Florida is also the region the service calls local. The
+  log gives each region's ping and server (`region ping: Florida (USA) 50ms (us-florida...)`).
+- **A region no longer listed.** A saved region the service no longer offers (as can happen after a
+  membership changes) now starts the game with Automatic instead of asking for it anyway.
+
+- **Regions, not zones.** Inside a region the service picks the zone that runs the game (such as
+  `NPA-DIG-BOG-01` in Digevo's Bogotá) when the session starts, and gives no list of them to any
+  client beforehand, so the ping is per region. The zone a session got, and the ping to it, show in
+  the stream's statistics.
+
+Asked as the native client from Colombia, five Digevo accounts (four Performance, one Ultimate) get
+one region, LATAM North (Bogotá), which the service also calls local; nothing is left out. Its server
+(`latam-north.dig.geforcenow.nvidiagrid.net`) answers in 13 ms over the UM7400's Wi-Fi. A free
+NVIDIA account gets 24 regions in North America, Europe and Asia, with Florida local. A user with a
+free Digevo account got only LATAM West (with the browser's list, in 1.3.0); the list is the
+service's, so the app can't add a region it doesn't give.
 
 ## Memberships
 

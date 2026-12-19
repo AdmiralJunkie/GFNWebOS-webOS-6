@@ -125,9 +125,10 @@ con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus du
   llega a la pantalla unos 20 ms antes, incluso en una TV de 60 Hz.
 - Ajustes por secciones: **Imagen** (resolución de 720p a 4K, 30/60/120 fps, tasa de bits de 10 a 75
   Mbps, 50 por defecto, códec, HDR, reproductor de video), **Juego** (región del servidor por
-  proveedor, Steam en Big Picture o en escritorio, el modo Juego de la TV, vibración del mando),
-  **General** (idioma, diagnóstico) y **Mi cuenta**. Solo se ofrece lo que el decodificador de tu TV
-  puede reproducir y lo que incluye tu membresía.
+  proveedor, con el ping de cada región y, en Automática, cuál tiene el menor ping en ese momento,
+  Steam en Big Picture o en escritorio, el modo Juego de la TV, vibración del mando), **General**
+  (idioma, diagnóstico) y **Mi cuenta**. Solo se ofrece lo que el decodificador de tu TV puede
+  reproducir y lo que incluye tu membresía.
 - **Mi cuenta**: la membresía, el tiempo de juego restante, cuándo termina el periodo y la mejor
   imagen que incluye.
 - El HDR se pide solo para juegos que lo tienen, y la transmisión mantiene la resolución elegida.
@@ -149,7 +150,9 @@ con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus du
   mueven el puntero, A hace clic, B clic derecho, la palanca derecha desplaza.
 - El **Magic Remote** como mouse, a la escala de la transmisión; el puntero se oculta si no se usa.
 - **Teclas de colores**: roja para estadísticas, verde para el teclado en pantalla (o Jugar en la
-  biblioteca), azul para clic derecho.
+  biblioteca), azul para clic derecho. Las letras, números y símbolos del teclado en pantalla llegan
+  al juego como pulsaciones de teclas, así que también los toman las casillas de códigos que solo
+  leen teclas; las tildes y la ñ van como texto.
 - **Vibración** para mandos conectados por cable USB, con un interruptor en Ajustes.
 - La TV no se suspende mientras se usa un mando.
 
@@ -176,16 +179,19 @@ con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus du
 GFNwebOS está hecho para **televisores LG con webOS 4.x** (modelos 2018–2019), instalado en modo
 desarrollador o en una TV con root. Es la única versión para la que está hecho y en la que se prueba.
 
-**En webOS 5 y versiones más nuevas, la compatibilidad es desconocida.** La app puede instalarse y aun
-así no abrir, o no reproducir, porque esas versiones cambian cómo se asignan los decodificadores. Si la
-pruebas, ayuda un [reporte](https://github.com/Maurxp/GFNwebOS/issues) con el modelo y la versión de webOS.
+**En webOS 5 y versiones más nuevas, se está probando.** Un usuario juega en una TV con webOS 23, y
+desde la 1.4.1 la app lee los mensajes del reproductor de video como los numeran webOS 5 y posteriores
+([notas técnicas](TECHNICAL-NOTES.md#webos-5-and-newer)). Otros modelos aún pueden no abrir o no
+reproducir. Si la pruebas, ayuda un [reporte](https://github.com/Maurxp/GFNwebOS/issues) con el
+modelo y la versión de webOS, y el informe de Ajustes → General → Diagnóstico.
 
 | Televisor | Placa | webOS | Estado |
 | --- | --- | --- | --- |
 | LG 65UM7400PDA (2019) | k5lp (Realtek) | 4.10.2 | ✅ TV de pruebas principal: inicio de sesión, biblioteca, streaming SDR y HDR, 4K60 y 1080p120, mandos, Wi-Fi |
 | LG OLED55C9PLA (2019) | O18 | 4.5 | ✅ Probado por el proyecto original, ver [notas técnicas](TECHNICAL-NOTES.md#tested-hardware) |
 | Otros modelos | | 4.x | ❔ Debería funcionar; se agradecen reportes |
-| Cualquier modelo | | 5 o más nuevo | ❔ Desconocido |
+| Challenger LED43HWSMARTBT (no es LG) | | webOS 23 (8.4.9) | ⚠️ Reportado por un usuario con la 1.3.0: reproduce 1080p60 en H.265 y AV1 |
+| Otros modelos | | 5 o más nuevo | ❔ Desconocido |
 
 > [!NOTE]
 > Los televisores 2019 con **placa Realtek (k5lp, k3lp)**, como la serie UM7400, necesitan **root** y el
@@ -273,11 +279,12 @@ El núcleo de OpenNOW puede hacer esto, pero GFNwebOS aún no lo ofrece:
 
 - Explorar el catálogo de la tienda, favoritos y colecciones (solo se muestra tu biblioteca).
 - Vincular y sincronizar cuentas de Steam, Epic o Ubisoft.
-- PIN parental, medir el ping a las regiones, datos de suscripción y tiempo de juego.
+- PIN parental.
 - Micrófono y chat de voz; capturas y grabación.
 
-Sin probar aún: cuentas gratuitas (anuncios en la fila) y la mayoría de modelos de TV. 4K y 120 fps
-se probaron en una sola TV ([notas técnicas](TECHNICAL-NOTES.md#4k-and-120-fps)).
+Las cuentas gratuitas funcionan, según reportó un usuario con cuentas de Digevo y NVIDIA; la mayoría
+de modelos de TV aún no se han probado. 4K y 120 fps se probaron en una sola TV
+([notas técnicas](TECHNICAL-NOTES.md#4k-and-120-fps)).
 Los reportes y pull requests son bienvenidos: ver [docs/CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Créditos
