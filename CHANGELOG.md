@@ -12,6 +12,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-19
+
+### English
+
+#### Added
+- Settings show each server region's ping, and with Automatic they name the region with the lowest ping at that moment.
+
+#### Changed
+- Letters, numbers and symbols typed on the on-screen keyboard reach the game as key presses, so verification code boxes (such as Epic Games') take them. Accents and ñ still go as text.
+- The server regions are asked for as the app that plays, and the log notes any region the service lists but the app can't offer.
+- A saved region the service no longer offers starts the game with Automatic.
+
+#### Fixed
+- webOS 5 and newer: the app reads the video player's messages as those versions number them, for HDR switching, the TV's HDR Game mode and the frames-shown stat.
+
+### Español
+
+#### Novedades
+- Ajustes muestra el ping de cada región del servidor, y en Automática dice cuál tiene el menor ping en ese momento.
+
+#### Cambios
+- Las letras, números y símbolos del teclado en pantalla llegan al juego como pulsaciones de teclas, así que las casillas de códigos de verificación (como las de Epic Games) los reciben. Las tildes y la ñ siguen yendo como texto.
+- Las regiones del servidor se piden como la app que juega, y el registro anota cualquier región que el servicio liste pero la app no pueda ofrecer.
+- Una región guardada que el servicio ya no ofrece inicia el juego en Automática.
+
+#### Correcciones
+- webOS 5 y posteriores: la app lee los mensajes del reproductor de video como esas versiones los numeran, para el cambio a HDR, el modo Juego HDR de la TV y la estadística de cuadros mostrados.
+
 ## [1.4.0] - 2026-12-19
 
 ### English
@@ -218,7 +246,8 @@ La primera versión de GFNwebOS.
 - Tirones cada medio segundo por Wi-Fi: la búsqueda de Wi-Fi Direct se pausa durante el juego.
 - Tiempos de cuadro parejos para el decodificador cuando los cuadros llegan desiguales por Wi-Fi.
 
-[Unreleased]: https://github.com/Maurxp/GFNwebOS/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/Maurxp/GFNwebOS/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/Maurxp/GFNwebOS/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/Maurxp/GFNwebOS/compare/v1.2.0...v1.2.1
