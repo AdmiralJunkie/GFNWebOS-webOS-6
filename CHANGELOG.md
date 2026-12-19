@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-19
+
 ### English
 
 #### Fixed
@@ -19,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 #### Changed
 - The diagnostics report lists each input device's buttons and axes, and the log says when a device with a stick isn't taken as a controller.
+- The video codec setting explains that H.265 responds fastest on LG TVs: with H.264 or AV1 the TV shows each picture about 120 ms after it arrives instead of 50.
+- The log describes the stream's sequence header (how many frames it lets the decoder hold back), to look into the extra delay of H.264 and AV1.
 
 ### Español
 
@@ -27,6 +31,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 #### Cambios
 - El informe de diagnóstico muestra los botones y ejes de cada dispositivo de entrada, y el registro indica cuándo un dispositivo con stick no se toma como mando.
+- El ajuste de códec de video explica que H.265 responde más rápido en las TV LG: con H.264 o AV1 la TV muestra cada imagen unos 120 ms después de llegar en lugar de 50.
+- El registro describe la cabecera de secuencia del stream (cuántos fotogramas deja retener al decodificador), para investigar el retraso extra de H.264 y AV1.
 
 ## [1.4.1] - 2026-12-19
 
@@ -258,7 +264,8 @@ La primera versión de GFNwebOS.
 - Tirones cada medio segundo por Wi-Fi: la búsqueda de Wi-Fi Direct se pausa durante el juego.
 - Tiempos de cuadro parejos para el decodificador cuando los cuadros llegan desiguales por Wi-Fi.
 
-[Unreleased]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.1...HEAD
+[Unreleased]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.2...HEAD
+[1.4.2]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/101162c...v1.4.1
 [1.4.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.2.1...v1.3.0
