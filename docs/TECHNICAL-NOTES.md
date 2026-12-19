@@ -169,6 +169,14 @@ last packet to the decoder went from 9.5 to 1.3 ms (p95 15 to 2.5), and the app'
 differ, or the processor lacks the instructions, the software goes on doing it. The log says which:
 `NVST video decryption: hardware`.
 
+On an OLED48A16LA (webOS 6.6) the switch takes effect although the TV's menu says otherwise.
+During a stream the menu shows Standard, and Game Optimizer says it works on HDMI inputs only. The
+settings service, though, reports `game` (SDR) and `hdrGame` (HDR) for the default input, and the
+processing settings it reads for the current picture belong to `hdrGame`: TruMotion judder 0, OLED
+Motion off, noise reduction, MPEG noise reduction, smooth gradation, super resolution, dynamic
+contrast and dynamic colour all off. So the menu only can't offer Game for an app's picture; the
+processing that adds lag is already off. Game Optimizer's input-lag options are for HDMI sources.
+
 The TV's own picture processing comes on top, after the point where the app measures display lag. Its
 picture mode for HDR is separate from the one for SDR, and the app puts both on **Game** during a
 stream (`crates/gfn-luna/src/picture.rs`, the "TV Game mode while playing" setting):
