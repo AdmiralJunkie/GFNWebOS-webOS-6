@@ -32,12 +32,13 @@ const SCANCODE_KP_ENTER: i32 = 88;
 const NVST_SHIFT: u16 = 0x01;
 
 /// On-screen keyboard output waiting to go out in order. The core carries one Unicode text at a
-/// time, so text queues here while the previous one is still being sent, and the editing keys
-/// typed after it wait behind it.
+/// time, so text queues here while the previous one is still being sent, and the keys typed after
+/// it wait behind it.
 #[derive(Debug)]
 enum Typed {
     Text(String),
-    Key(u16),
+    /// A virtual key and whether it is typed with Shift.
+    Key(u16, bool),
 }
 const WHEEL_STEP: i32 = 120;
 
@@ -224,13 +225,20 @@ impl InputCapture {
     }
 
     /// Text from the on-screen keyboard, for the game to receive as typed characters.
+    ///
+    /// What a US keyboard types goes as key presses, the layout the session asks the cloud PC for
+    /// (the core's `keyboardLayout`, en-US unless set): pages that read keys rather than text, such
+    /// as one-box-per-digit code fields, only see those. The rest (accents, ñ, ¿) goes as Unicode
+    /// text, which has no key on that layout.
     pub fn type_text(&mut self, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        match self.typing.back_mut() {
-            Some(Typed::Text(pending)) => pending.push_str(text),
-            _ => self.typing.push_back(Typed::Text(text.to_owned())),
+        for c in text.chars() {
+            match keymap::us_key(c) {
+                Some((virtual_key, shift)) => self.typing.push_back(Typed::Key(virtual_key, shift)),
+                None => match self.typing.back_mut() {
+                    Some(Typed::Text(pending)) => pending.push(c),
+                    _ => self.typing.push_back(Typed::Text(c.to_string())),
+                },
+            }
         }
         self.flush_typing();
     }
@@ -239,7 +247,7 @@ impl InputCapture {
     /// with the text around it.
     pub fn type_key(&mut self, scancode: i32) {
         if let Some(virtual_key) = keymap::virtual_key(scancode) {
-            self.typing.push_back(Typed::Key(virtual_key));
+            self.typing.push_back(Typed::Key(virtual_key, false));
             self.flush_typing();
         }
     }
@@ -255,7 +263,7 @@ impl InputCapture {
                     }
                     Ok(()) | Err(TextInputError::Invalid | TextInputError::TooLarge) => {}
                 },
-                Typed::Key(virtual_key) => self.tap(*virtual_key, 0),
+                Typed::Key(virtual_key, shift) => self.tap_typed(*virtual_key, *shift),
             }
             self.typing.pop_front();
         }
@@ -264,13 +272,18 @@ impl InputCapture {
     /// For a server that takes no Unicode text: what a US keyboard can type, as key presses.
     fn type_as_keys(&self, text: &str) {
         for (virtual_key, shift) in text.chars().filter_map(keymap::us_key) {
-            if shift {
-                self.queue.push(CapturedInput::Key { virtual_key: VK_LSHIFT, modifiers: 0, pressed: true });
-            }
-            self.tap(virtual_key, if shift { NVST_SHIFT } else { 0 });
-            if shift {
-                self.queue.push(CapturedInput::Key { virtual_key: VK_LSHIFT, modifiers: 0, pressed: false });
-            }
+            self.tap_typed(virtual_key, shift);
+        }
+    }
+
+    /// One typed character's key, with Shift held around it when it needs it.
+    fn tap_typed(&self, virtual_key: u16, shift: bool) {
+        if shift {
+            self.queue.push(CapturedInput::Key { virtual_key: VK_LSHIFT, modifiers: 0, pressed: true });
+        }
+        self.tap(virtual_key, if shift { NVST_SHIFT } else { 0 });
+        if shift {
+            self.queue.push(CapturedInput::Key { virtual_key: VK_LSHIFT, modifiers: 0, pressed: false });
         }
     }
 
@@ -664,21 +677,21 @@ mod tests {
     fn typed_text_and_editing_keys_keep_their_order() {
         let (mut input, queue, _) = capture(true);
         queue.set_text_ready(1, true);
-        input.type_text("ab");
+        input.type_text("áé");
         // Still being sent: the slot stays busy while the transport holds the text.
         let in_flight = drain(&queue);
         assert_eq!(in_flight.len(), 1);
-        assert_eq!(text_of(&in_flight[0]), Some("ab"));
-        input.type_text("c");
+        assert_eq!(text_of(&in_flight[0]), Some("áé"));
+        input.type_text("í");
         input.type_key(42); // Backspace
-        input.type_text("d");
+        input.type_text("ó");
         assert!(drain(&queue).is_empty());
         drop(in_flight);
         input.tick();
         // The key follows its text in the same queue, so it may go out at once; the next text
         // waits for the slot.
         let sent = drain(&queue);
-        assert_eq!(text_of(&sent[0]), Some("c"));
+        assert_eq!(text_of(&sent[0]), Some("í"));
         assert_eq!(sent[1..], [
             CapturedInput::Key { virtual_key: 0x08, modifiers: 0, pressed: true },
             CapturedInput::Key { virtual_key: 0x08, modifiers: 0, pressed: false },
@@ -687,7 +700,41 @@ mod tests {
         input.tick();
         let sent = drain(&queue);
         assert_eq!(sent.len(), 1);
-        assert_eq!(text_of(&sent[0]), Some("d"));
+        assert_eq!(text_of(&sent[0]), Some("ó"));
+    }
+
+    #[test]
+    fn letters_and_digits_go_as_key_presses_even_with_unicode_text() {
+        // A verification code: one box per character, which only reads key presses.
+        let (mut input, queue, _) = capture(true);
+        queue.set_text_ready(1, true);
+        input.type_text("a7B");
+        assert_eq!(
+            drain(&queue),
+            vec![
+                CapturedInput::Key { virtual_key: 0x41, modifiers: 0, pressed: true },
+                CapturedInput::Key { virtual_key: 0x41, modifiers: 0, pressed: false },
+                CapturedInput::Key { virtual_key: 0x37, modifiers: 0, pressed: true },
+                CapturedInput::Key { virtual_key: 0x37, modifiers: 0, pressed: false },
+                CapturedInput::Key { virtual_key: 0xa0, modifiers: 0, pressed: true },
+                CapturedInput::Key { virtual_key: 0x42, modifiers: 1, pressed: true },
+                CapturedInput::Key { virtual_key: 0x42, modifiers: 1, pressed: false },
+                CapturedInput::Key { virtual_key: 0xa0, modifiers: 0, pressed: false },
+            ]
+        );
+    }
+
+    #[test]
+    fn accents_between_keys_keep_their_place() {
+        let (mut input, queue, _) = capture(true);
+        queue.set_text_ready(1, true);
+        input.type_text("añb");
+        // Keys and text share one queue, so "b" can follow "ñ" at once and still lands after it.
+        let sent = drain(&queue);
+        assert_eq!(sent.len(), 5);
+        assert_eq!(sent[0], CapturedInput::Key { virtual_key: 0x41, modifiers: 0, pressed: true });
+        assert_eq!(text_of(&sent[2]), Some("ñ"));
+        assert_eq!(sent[3], CapturedInput::Key { virtual_key: 0x42, modifiers: 0, pressed: true });
     }
 
     #[test]
