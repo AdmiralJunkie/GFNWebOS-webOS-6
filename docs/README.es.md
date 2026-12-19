@@ -72,7 +72,7 @@ GFNwebOS es una app nativa escrita en Rust:
     <td><img src="screenshots/es/signin.jpg" alt="Iniciar sesión con un código"><br><sub><b>Inicia sesión desde el celular</b> con un código o código QR</sub></td>
   </tr>
   <tr>
-    <td><img src="screenshots/es/settings.jpg" alt="Ajustes"><br><sub><b>Ajustes</b>: idioma, resolución, cuadros por segundo, tasa de bits, códec, HDR…</sub></td>
+    <td><img src="screenshots/es/settings.jpg" alt="Ajustes"><br><sub><b>Ajustes</b>: imagen, juego, general y Mi cuenta, por secciones</sub></td>
     <td><img src="screenshots/es/controllers.jpg" alt="Emparejar un mando"><br><sub><b>Empareja mandos Bluetooth</b> desde la app</sub></td>
   </tr>
   <tr>
@@ -80,8 +80,12 @@ GFNwebOS es una app nativa escrita en Rust:
     <td><img src="screenshots/es/conflict.jpg" alt="Ya hay una sesión"><br><sub><b>Reanuda o reemplaza</b> una sesión que sigue abierta</sub></td>
   </tr>
   <tr>
-    <td><img src="screenshots/es/stats.jpg" alt="Estadísticas"><br><sub><b>Estadísticas</b>: fps, tasa de bits, ping, pérdida de paquetes, decodificación y retraso</sub></td>
+    <td><img src="screenshots/es/stats.jpg" alt="Estadísticas"><br><sub><b>Estadísticas</b>: cuadros que llegan y que se muestran, tasa de bits, ping, retraso del mando y de pantalla</sub></td>
     <td><img src="screenshots/es/menu.jpg" alt="Menú del juego"><br><sub><b>Menú en el juego</b>: modo mouse, teclado, estadísticas, terminar sesión</sub></td>
+  </tr>
+  <tr>
+    <td><img src="screenshots/es/account.jpg" alt="Mi cuenta"><br><sub><b>Mi cuenta</b>: membresía, tiempo de juego restante y la mejor imagen que incluye</sub></td>
+    <td><img src="screenshots/es/diagnostics.jpg" alt="Diagnóstico"><br><sub><b>Diagnóstico</b>: un informe que tu celular descarga con un código QR</sub></td>
   </tr>
   <tr>
     <td colspan="2"><img src="screenshots/es/update.jpg" alt="Nueva versión disponible"><br><sub><b>Actualizaciones desde la TV</b>: las novedades en tu idioma, y "Actualizar ahora" o "Más tarde"</sub></td>
@@ -114,14 +118,23 @@ con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus du
 - Decodificación por hardware con **Starfish**: H.264, H.265, AV1 (en televisores que lo admiten) y
   **HDR10**. El reproductor NDL opcional reproduce H.264 y vuelve a Starfish si falla.
 - Ajustes para baja latencia: contenido `WEBRTC`, marcas de tiempo en una cuadrícula pareja, un búfer
-  pequeño, la búsqueda de Wi-Fi Direct en pausa durante el juego y el video descifrado con las
-  instrucciones AES del procesador de la TV.
-- Ajustes de resolución (720p a 4K), 30/60/120 fps, tasa de bits (10 a 75 Mbps), códec, HDR,
-  reproductor de video, región del servidor (por proveedor) y Steam en Big Picture o en escritorio.
+  pequeño, la búsqueda de Wi-Fi Direct en pausa durante el juego, el video descifrado con las
+  instrucciones AES del procesador de la TV, NVIDIA Reflex en cualquier tasa de cuadros y el modo de
+  imagen **Juego** de la TV durante la partida, en SDR y HDR, que se devuelve al terminar.
+- **4K a 60 fps** y **1080p a 120 fps**, si la membresía y el juego los ofrecen: a 120 fps la imagen
+  llega a la pantalla unos 20 ms antes, incluso en una TV de 60 Hz.
+- Ajustes por secciones: **Imagen** (resolución de 720p a 4K, 30/60/120 fps, tasa de bits de 10 a 75
+  Mbps, 50 por defecto, códec, HDR, reproductor de video), **Juego** (región del servidor por
+  proveedor, Steam en Big Picture o en escritorio, el modo Juego de la TV, vibración del mando),
+  **General** (idioma, diagnóstico) y **Mi cuenta**. Solo se ofrece lo que el decodificador de tu TV
+  puede reproducir y lo que incluye tu membresía.
+- **Mi cuenta**: la membresía, el tiempo de juego restante, cuándo termina el periodo y la mejor
+  imagen que incluye.
 - El HDR se pide solo para juegos que lo tienen, y la transmisión mantiene la resolución elegida.
 - Posición en la fila, y **reanudar o reemplazar** cuando ya hay una sesión abierta.
-- Estadísticas en pantalla (tecla roja): resolución, servidor, fps, tasa de bits, ping, jitter,
-  pérdida de paquetes, tiempo de decodificación y retraso de pantalla.
+- Estadísticas en pantalla (tecla roja): resolución, servidor, cuadros que llegan y cuadros que
+  muestra la TV, cuadros tarde, tasa de bits, ping, retraso del mando, jitter, pérdida de paquetes y
+  retraso de pantalla.
 - Reproducción robusta: el decodificador se reabre tras volver de otra app, cuando un juego cambia de
   resolución o de HDR a SDR, y cuando dejan de llegar cuadros. Las pérdidas cortas de paquetes se
   reparan sin pausas.
@@ -137,12 +150,18 @@ con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus du
 - El **Magic Remote** como mouse, a la escala de la transmisión; el puntero se oculta si no se usa.
 - **Teclas de colores**: roja para estadísticas, verde para el teclado en pantalla (o Jugar en la
   biblioteca), azul para clic derecho.
+- **Vibración** para mandos conectados por cable USB, con un interruptor en Ajustes.
 - La TV no se suspende mientras se usa un mando.
 
 ### Idioma
 - Inglés y **español (Latinoamérica)**; sigue el idioma de la TV hasta que se elija uno.
 - Géneros y descripciones de los juegos en el idioma elegido; los juegos se piden en español
   (Latinoamérica, México y luego España) cuando el servicio lo ofrece.
+
+### Ayuda
+- **Diagnóstico**, en Ajustes, crea un informe de las tres últimas ejecuciones de la app, la TV, su
+  red y tus ajustes, sin correos, contraseñas ni el nombre del Wi-Fi. Un celular en el mismo Wi-Fi lo
+  descarga escaneando un código QR, para enviarlo al desarrollador cuando algo falla.
 
 ### Actualizaciones
 - La versión, el commit y la fecha al pie de Ajustes.
@@ -163,7 +182,7 @@ pruebas, ayuda un [reporte](https://github.com/Maurxp/GFNwebOS/issues) con el mo
 
 | Televisor | Placa | webOS | Estado |
 | --- | --- | --- | --- |
-| LG 65UM7400PDA (2019) | k5lp (Realtek) | 4.10.2 | ✅ TV de pruebas principal: inicio de sesión, biblioteca, streaming SDR y HDR, mandos, Wi-Fi |
+| LG 65UM7400PDA (2019) | k5lp (Realtek) | 4.10.2 | ✅ TV de pruebas principal: inicio de sesión, biblioteca, streaming SDR y HDR, 4K60 y 1080p120, mandos, Wi-Fi |
 | LG OLED55C9PLA (2019) | O18 | 4.5 | ✅ Probado por el proyecto original, ver [notas técnicas](TECHNICAL-NOTES.md#tested-hardware) |
 | Otros modelos | | 4.x | ❔ Debería funcionar; se agradecen reportes |
 | Cualquier modelo | | 5 o más nuevo | ❔ Desconocido |
@@ -257,7 +276,8 @@ El núcleo de OpenNOW puede hacer esto, pero GFNwebOS aún no lo ofrece:
 - PIN parental, medir el ping a las regiones, datos de suscripción y tiempo de juego.
 - Micrófono y chat de voz; capturas y grabación.
 
-Sin probar aún: 4K y 120 fps, cuentas gratuitas (anuncios en la fila) y la mayoría de modelos de TV.
+Sin probar aún: cuentas gratuitas (anuncios en la fila) y la mayoría de modelos de TV. 4K y 120 fps
+se probaron en una sola TV ([notas técnicas](TECHNICAL-NOTES.md#4k-and-120-fps)).
 Los reportes y pull requests son bienvenidos: ver [docs/CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Créditos

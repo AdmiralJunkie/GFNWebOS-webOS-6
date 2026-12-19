@@ -12,12 +12,16 @@ and by comparing screen captures.
 - [A still picture that turns blocky](#a-still-picture-that-turns-blocky)
 - [No sound](#no-sound)
 - [Latency](#latency)
+- [4K and 120 fps](#4k-and-120-fps)
 - [Wi-Fi](#wi-fi)
 - [Lost packets](#lost-packets)
 - [Losing the connection](#losing-the-connection)
 - [Xbox controllers over Bluetooth](#xbox-controllers-over-bluetooth)
+- [Controller vibration](#controller-vibration)
 - [Reference frames](#reference-frames)
 - [Storage and updates](#storage-and-updates)
+- [Memberships](#memberships)
+- [Diagnostics report](#diagnostics-report)
 - [Verifying a fix](#verifying-a-fix)
 
 ## Tested hardware
@@ -39,6 +43,7 @@ Works on it:
 - streaming H.265 at 1080p60 over 2.4 GHz Wi-Fi, with every frame shown, no packet gaps and about
   55 ms display lag;
 - HDR games, including Cyberpunk 2077 switching between HDR and SDR as it starts;
+- 4K60 and 1080p120 H.265 HDR ([4K and 120 fps](#4k-and-120-fps));
 - Steam in Big Picture, mouse mode with a controller, BeamNG.drive and Call of Duty;
 - updating itself with the app's own user, without root, accounts and settings kept.
 
@@ -91,10 +96,15 @@ firmware log). The header is now cut off by its length (`opennow-streamer-transp
 
 **A game changing between HDR and SDR**, as Cyberpunk 2077 does while it starts. With
 `adaptiveStreaming` in the Starfish load payload and `WEBRTC` contents, this TV freezes the picture
-for the change and never lets it go, while it goes on reporting frames as shown. The app now leaves
-`adaptiveStreaming` out: HDR stays, and the latency is the same (50 to 67 ms with `gfn-probe`).
-Without it, a new picture size shows as noise, so the app reopens the decoder when the size changes,
-which takes about 0.3 s plus the wait for a keyframe.
+for the change and never lets it go, while it goes on reporting frames as shown. The app leaves
+`adaptiveStreaming` out up to 1080p: HDR stays, and the latency is the same (50 to 67 ms with
+`gfn-probe`). Without it, a new picture size shows as noise, so the app reopens the decoder when the
+size changes, which takes about 0.3 s plus the wait for a keyframe.
+
+Above 1080p or 60 fps the decoder needs `adaptiveStreaming` (see [4K and 120 fps](#4k-and-120-fps)).
+There the app listens for the pipeline's HDR callback (type 42: 1 for HDR, 0 for SDR, sent once
+after the load and again at every change) and reopens the decoder when it changes, before the freeze
+can hold. `LIVE` contents also avoid the freeze, but they added about 1.5 s of display lag.
 
 As a safety net, the app asks for a keyframe after 0.4 s without a shown frame and reopens the
 decoder after 1.5 s.
@@ -137,14 +147,92 @@ last packet to the decoder went from 9.5 to 1.3 ms (p95 15 to 2.5), and the app'
 differ, or the processor lacks the instructions, the software goes on doing it. The log says which:
 `NVST video decryption: hardware`.
 
-The TV's own picture processing comes on top. Its picture mode for HDR is separate from the one for
-SDR: choose **Game** for SDR and **HDR Game** for HDR in the TV's picture settings for the least
-lag.
+The TV's own picture processing comes on top, after the point where the app measures display lag. Its
+picture mode for HDR is separate from the one for SDR, and the app puts both on **Game** during a
+stream (`crates/gfn-luna/src/picture.rs`, the "TV Game mode while playing" setting):
+
+- The SDR mode changes as the stream starts and goes back as it ends.
+- The HDR mode cannot be changed like that. The setting's description lists every mode with a
+  `visible` flag, and the HDR ones (`hdrStandard`, `hdrGame`…) are visible only while HDR video
+  plays. The settings service refuses a hidden value ("There is No matched extended item:
+  pictureMode"), from root as well as from the app. So the app changes the HDR mode when the decoder
+  reports an HDR picture (Starfish callback 42), and gives it back as the stream ends, before the
+  decoder closes. A game that ends on an SDR picture, a lost network or a killed app leaves HDR Game
+  on until a later stream ends on an HDR picture (or shows one with the setting off), which gives
+  the old mode back.
+
+Before a change the old mode is written to a file (`picture-modes.json`, `picture-mode-hdr.json` in
+the app's data folder), so a crash still gets it back.
+
+NVIDIA Reflex, which trims the queue of frames waiting to be rendered in the cloud PC, is asked for
+at every frame rate (the OpenNOW core asked for it only at 120 fps). Its gain is in the cloud PC and
+cannot be seen from the TV; the stream was the same with it, at 60 fps (Hitman 2, 1080p H.265 HDR:
+60 fps, ping 22 ms, no losses).
+
+Every 10 seconds of a stream the log gets a line with the ping, jitter, losses, bitrate, frame rate
+and display lag (`stats:`). The frame rate the core reports counts frames as they arrive, not as the
+TV shows them, so the stats overlay on the TV shows both: frames arriving, and frames shown as the
+video pipeline counts them (callbacks 47 and 46, shown and dropped), plus frames that reached the
+decoder more than half a frame late, which the screen covers by showing the previous picture again.
+The pipeline reports shown frames in batches, about five a second (24 at a time at 120 fps), so their
+rate is worked out between the first batch of a second and the last; counting whole batches into
+fixed seconds swung by a batch and could show more frames than arrived. The core's decode time only
+times handing the frame to the pipeline on the TV, so the overlay leaves it out there; the decoding
+is part of the display lag.
+
+**Controller delay.** A controller press goes from the kernel (evdev) to a reader thread, to the
+main loop, and from there to the engine, which sends it. The TV's SDL is 2.0.4, whose
+`SDL_WaitEventTimeout` sleeps in steps of 10 ms whatever wakes it, so the main loop held each press
+5 to 7 ms on average and up to 10. The main loop now waits on the controllers' own queue, which wakes
+it at once, and looks at SDL every 10 ms. Each event keeps the time the kernel took it in
+(`EVIOCSCLOCKID` set to the monotonic clock), which the stream carries to the server as the input's
+timestamp and the engine measures from: the stats overlay's "Controller delay" and `input=` in the
+log, over the presses that changed something (keepalives left out). On the UM7400 with an Xbox
+controller over Bluetooth it went from 5–7 ms to 0.3–0.5 ms, 2 to 6 ms at most. The TV reached the router in 3.4 ms (8 at most) over 2.4 GHz Wi-Fi;
+the server, about 22 ms away, does not answer a plain ping.
 
 The frame rate the TV works out from the timestamps matters too. With each frame stamped as it came
 off the Wi-Fi, the TV kept changing its mind (60, 59.94, 55, 29.97 fps) about once a second, and even
 2 µs per frame off is taken for 59.94 fps. The app stamps frames on an even grid that stands still
 and jumps only when it has to (`crates/gfn-starfish/src/pacing.rs`).
+
+## 4K and 120 fps
+
+The UM7400 lists what its decoders take in `/etc/umediaserver/device_codec_capability_config.json`:
+H.265 up to 4096x2160 at 60 fps and 50 Mbps, H.264 up to 4096x2160 at 30 fps. Its panel runs at
+60 Hz.
+
+A 4K H.265 stream still failed at once ("pipeline error 100: Playing error", and the decoder failed
+again at every reopen). The firmware log (`/tmp/var/log/rtd_vcpu1.log`) said why: "This size is
+large than resource max_width*max_height(3840*2176, 1920*1088)". Without `adaptiveStreaming` in the
+load payload, webOS 4 sets aside a decoder for Full HD only. With it, the firmware logs "max width =
+3840, max height = 2176" and plays the stream. The app declares it only for pictures larger than
+1920x1088 or faster than 60 fps (`needs_envelope` in `crates/gfn-starfish/src/payload.rs`), which
+keeps 1080p60 exactly as it was, and reopens the decoder at a change between HDR and SDR
+([Picture freezes](#picture-freezes)).
+
+4K60 H.265 HDR at 50 Mbps in Hitman 2, 23 minutes of play: no decoder errors or freezes, the decoder
+reopened three times as the game started (HDR changes), no frame dropped by the TV, one packet gap,
+45 to 48 Mbps, no sound cuts, about 0.8 of a core and 114 MB of memory. The display lag is higher
+than at 1080p: 76 ms median and 92 ms p95 over 10-second windows (66 to 103 ms), against about 50 ms
+at 1080p. 4K suits slow games; 1080p stays the choice for fast ones. The TV's decoder takes at most
+50 Mbps, so a higher bitrate setting is no use at 4K.
+
+1080p at 120 fps is more than the decoder lists, and without `adaptiveStreaming` the picture was
+coloured noise, with no error anywhere and every frame reported as shown. With it the picture is
+right, and the display lag fell to about **30 ms** (24 to 44 ms over 10-second windows), against
+about 50 ms at 60 fps: the panel still shows 60 frames a second, but each one is newer. Hitman 2 in
+HDR, H.265 at 40 Mbps: 120 fps arriving, no losses, about 47% of a core, sound as at 60 fps. It
+needs a membership and a game that offer 120 fps; the panel itself stays at 60 Hz.
+
+Every size and frame rate was played through the decoder with 4-second H.265 test clips at 20 Mbps
+(`gfn-probe play-file --size WxH`), and the screen captured: 720p and 1080p play at 30, 60 and 120
+fps, 1440p and 4K at 30 and 60. 1440p and 4K at 120 fps are refused when the stream loads ("Resource
+Allocation Error", callback 18 with 601), with or without `adaptiveStreaming`. So Settings offers
+only what the TV's decoder lists for the chosen codec and size, plus higher frame rates up to
+1920x1088 while they fit in the pixel rate the decoder lists (`frame_rates_in` and `bitrates_in` in
+`crates/gfn-app/src/settings.rs`). A saved choice beyond that is lowered when Settings load. A TV
+without the file is offered everything, as before.
 
 ## Wi-Fi
 
@@ -156,7 +244,15 @@ the longest ping fell from 463 ms to 7 ms. The app switches only listening off d
 back on afterwards, so phones can't find the TV to share their screen until the stream ends.
 
 Other limits:
-- The TV limits an app's UDP receive buffer to 512 KiB, so the default bitrate is 20 Mbps.
+- The TV limits an app's UDP receive buffer to 512 KiB, about 80 ms of video at 50 Mbps. The core's
+  own receive thread keeps up with that: at 40 to 50 Mbps over 5 GHz Wi-Fi no packet was dropped for
+  a full buffer, so the default bitrate is 50 Mbps (it was 20). The server streams below it when the
+  game or the network asks for less.
+- Pauses that are not the TV's: on 5 GHz (channel 149, −58 dBm, 526 Mbit/s link), with power saving
+  off, Wi-Fi Direct not listening and no scan in hours, the network still went quiet for 100 to 350
+  ms now and then, with a few packets lost and repaired. That points at the router or the rest of
+  the network. Taking a screenshot of the TV or reading its state during a game also makes it
+  stutter, so tests don't do that while playing.
 - Receiving and decrypting video takes about 0.3 ms of one core per packet on the UM7400. In It Takes
   Two at 1080p60 that was three quarters of a core for 24 Mbps of video, with no frame dropped. All of
   it runs on one thread, so a much higher bitrate may not fit.
@@ -252,6 +348,25 @@ it and pairing it again: "Failed to connect with remote device".
 - **Another computer.** An Xbox One controller remembers one Bluetooth host. Paired with a PC it forgets the
   TV, and has to be forgotten and paired there again.
 
+## Controller vibration
+
+The game sends `controller-rumble` (strength of each motor and how long). The app passes it on to
+controllers whose kernel driver offers force feedback (`FF_RUMBLE` on the evdev node), as xpad does for
+Xbox controllers on USB, at most once every 40 ms per controller (`crates/gfn-input/src/rumble.rs`).
+Settings has a switch for it.
+
+Controllers over Bluetooth don't vibrate on the UM7400, and no way round was found:
+
+- The TV's Bluetooth stack (MediaTek's Bluedroid, in `webos-bluetooth-service`) runs in user space and
+  makes each controller through `/dev/uhid`, with the hid-generic driver: no force feedback.
+- The Xbox rumble report (id 3, motors 0 to 100, as Linux's hid-microsoft sends it) written to the
+  controller's `hidraw` node is taken without error, and the controller doesn't move.
+- The service's own `hid/internal/sendData` and `hid/internal/setReport` (type `output`) answer
+  `returnValue: true` with the same report, with and without its id: nothing either.
+
+A generic USB receiver (Zikway `3537:1041`, GameSir T4n Lite) shows up as a HID gamepad without force
+feedback. The same controller on a USB-C cable presents itself as an Xbox 360 controller (xpad).
+
 ## Reference frames
 
 The first try on the UM7400 showed no picture at all: the server's H.265 stream kept 15 reference
@@ -287,6 +402,40 @@ sooner than it seems.
   A TV in Developer Mode without root gives the app the same tool and user, but none was at hand.
   Before offering **Update now** the app asks for the list of installed apps, which takes the same
   permission; if that is refused it shows the QR code.
+
+## Memberships
+
+The core's `account.subscription.get` asks the service for the account's membership, and alliance
+partners answer it too (Digevo: `ULTIMATE` and `PERFORMANCE`). Besides the tier and the play time it
+lists every size and frame rate the membership includes: 71 for Ultimate, up to 5120×2880 at 60 fps
+and 3840×2160 at 120; Performance stops at 2560×1600 at 60 fps. Settings offer a resolution only
+when one of those sizes covers it, and frame rates up to the most they give it, on top of what the
+decoder takes. My account shows the tier, the hours left of the period's total (Ultimate: 100, the
+Performance account tried: 25), when the period ends and the best picture: at each size people know
+(4K, 1440p, 1080p, 720p), the most frames a second, leaving out a size that gives no more than a
+bigger one.
+
+Each account keeps its own settings in `stream-settings-<user id>.json`, beside the TV's
+`stream-settings.json`, which a new account starts from and which keeps the language. A value a
+membership lowered is shown lowered but saved as chosen, so it comes back on an account that
+includes it.
+
+## Diagnostics report
+
+Settings → General → Diagnostics makes a text report: the app's version, provider, membership and
+settings; the TV's model, firmware, kernel, memory and load; its address and Wi-Fi signal (not the
+network's name); the names and USB ids of its input devices (not their addresses); the decoder's
+list; and the last three runs' logs, oldest first. Each line is scrubbed: e-mail addresses, six-pair
+device addresses and long runs of mixed letters and digits (keys, tokens) are replaced, and lines
+that mention an SSID, a password or an authorization are left out. The core's own log, which holds
+account details, is not included. On the UM7400 it was about 2 MB.
+
+A phone downloads it from the TV: a web server on port 8080 (or any free one) answers only at
+`/<key>`, where the key is 8 characters from 31 that can't be mistaken for one another (about 40
+bits), new each time. A wrong address waits half a second before its 404, the server stops when the
+window closes or after 15 minutes, and it never runs during a game. The window shows the address
+and a QR code of it. Downloaded from a computer on the same Wi-Fi, the report arrived whole; a wrong
+key got a 404, and once the window closed the port refused connections.
 
 ## Verifying a fix
 

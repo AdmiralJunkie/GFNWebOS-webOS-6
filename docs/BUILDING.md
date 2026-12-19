@@ -190,7 +190,7 @@ too.
 
 - `gfn-probe play-file <clip.h264|clip.h265>` (in a package built with `GFN_WITH_PROBE=1`) plays a
   file through the same Starfish path as the app, without GeForce NOW, and reports how long frames take
-  to show (`--fps`, `--loops`, `--adaptive`, `--header-at`; every option is described at the top of
+  to show (`--fps`, `--size`, `--loops`, `--adaptive`, `--header-at`; every option is described at the top of
   `crates/gfn-probe/src/main.rs`).
 - Create `/tmp/io.github.gfnwebos.record` on the TV before starting a game to keep the frames around
   a picture stop in `/tmp/io.github.gfnwebos.stopped`.

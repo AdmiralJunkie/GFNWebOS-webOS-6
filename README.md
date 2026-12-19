@@ -72,7 +72,7 @@ written in Rust:
     <td><img src="docs/screenshots/en/signin.jpg" alt="Signing in with a code"><br><sub><b>Sign in from your phone</b> with a code or QR code</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/en/settings.jpg" alt="Settings"><br><sub><b>Settings</b>: language, resolution, frame rate, bitrate, codec, HDR…</sub></td>
+    <td><img src="docs/screenshots/en/settings.jpg" alt="Settings"><br><sub><b>Settings</b>: picture, play, general and My account, in sections</sub></td>
     <td><img src="docs/screenshots/en/controllers.jpg" alt="Pairing a controller"><br><sub><b>Pair Bluetooth controllers</b> from the app</sub></td>
   </tr>
   <tr>
@@ -80,8 +80,12 @@ written in Rust:
     <td><img src="docs/screenshots/en/conflict.jpg" alt="A session is already running"><br><sub><b>Resume or replace</b> a session that is still running</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/en/stats.jpg" alt="Stream statistics"><br><sub><b>Stats overlay</b>: fps, bitrate, ping, packet loss, decode and display lag</sub></td>
+    <td><img src="docs/screenshots/en/stats.jpg" alt="Stream statistics"><br><sub><b>Stats overlay</b>: frames arriving and shown, bitrate, ping, controller delay, display lag</sub></td>
     <td><img src="docs/screenshots/en/menu.jpg" alt="In-game menu"><br><sub><b>In-game menu</b>: mouse mode, keyboard, stats, end session</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/en/account.jpg" alt="My account"><br><sub><b>My account</b>: membership, play time left and the best picture it includes</sub></td>
+    <td><img src="docs/screenshots/en/diagnostics.jpg" alt="Diagnostics"><br><sub><b>Diagnostics</b>: a report your phone downloads with a QR code</sub></td>
   </tr>
   <tr>
     <td colspan="2"><img src="docs/screenshots/en/update.jpg" alt="A new version is available"><br><sub><b>Updates from the TV</b>: what is new, in your language, and "Update now" or "Later"</sub></td>
@@ -114,14 +118,22 @@ with sample data. Game names and artwork belong to their owners, see the
 - Hardware decoding through **Starfish**: H.264, H.265, AV1 (on TVs that list it) and **HDR10**.
   The optional NDL player plays H.264 and falls back to Starfish.
 - Low-latency tuning: `WEBRTC` contents, arrival-time timestamps on an even frame grid, a small
-  source buffer, Wi-Fi Direct scanning paused during a stream, and the video decrypted by the TV
-  processor's own AES instructions.
-- Settings for resolution (720p to 4K), 30/60/120 fps, bitrate (10 to 75 Mbps), codec, HDR, video
-  player, server region (per provider) and Steam in Big Picture or desktop mode.
+  source buffer, Wi-Fi Direct scanning paused during a stream, the video decrypted by the TV
+  processor's own AES instructions, NVIDIA Reflex at every frame rate, and the TV's **Game** picture
+  mode during a stream, in SDR and HDR, given back afterwards.
+- **4K at 60 fps** and **1080p at 120 fps**, where the membership and the game offer them: at 120 fps
+  the picture reaches the screen about 20 ms sooner, even on a 60 Hz TV.
+- Settings in sections: **Picture** (resolution from 720p to 4K, 30/60/120 fps, bitrate from 10 to 75
+  Mbps, 50 by default, codec, HDR, video player), **Play** (server region per provider, Steam in Big
+  Picture or desktop mode, the TV's Game mode, controller vibration), **General** (language,
+  diagnostics) and **My account**. Only what your TV's decoder can play and your membership includes
+  is offered.
+- **My account**: the membership, the play time left, when the period ends and the best picture it
+  includes.
 - HDR is requested only for games that have it, and the stream keeps the resolution you chose.
 - Queue position, and **resume or replace** when a session is already running.
-- A stats overlay (Red key): resolution, server, fps, bitrate, ping, jitter, packet loss, decode time
-  and display lag.
+- A stats overlay (Red key): resolution, server, frames arriving and frames the TV shows, late
+  frames, bitrate, ping, controller delay, jitter, packet loss and display lag.
 - Robust playback: the decoder is reopened after another app took the screen, when a game changes
   resolution or from HDR to SDR, and when frames stop arriving. Short packet losses are repaired
   without a pause.
@@ -137,12 +149,18 @@ with sample data. Game names and artwork belong to their owners, see the
 - The **Magic Remote** as a mouse, scaled to the stream's resolution; the pointer hides when idle.
 - **Colour keys**: Red for stats, Green for the on-screen keyboard (or Play in the library), Blue for
   right-click.
+- **Vibration** for controllers plugged in by USB cable, with a switch in Settings.
 - The TV stays awake while a controller is in use.
 
 ### Language
 - English and **Spanish (Latin America)**, following the TV's language until one is chosen.
 - Genres and game descriptions in the chosen language; games are requested in Spanish (Latin America,
   Mexico, then Spain) when the service offers it.
+
+### Help
+- **Diagnostics** in Settings makes a report of the app's last three runs, the TV, its network and
+  your settings, without e-mail addresses, passwords or the Wi-Fi name. A phone on the same Wi-Fi
+  downloads it by scanning a QR code, to send to the developer when something goes wrong.
 
 ### Updates
 - The version, commit and date at the bottom of Settings.
@@ -163,7 +181,7 @@ play, because those versions change how the media pipeline hands out decoders. I
 
 | TV | Board | webOS | Status |
 | --- | --- | --- | --- |
-| LG 65UM7400PDA (2019) | k5lp (Realtek) | 4.10.2 | ✅ Main test TV: sign-in, library, streaming in SDR and HDR, controllers, Wi-Fi |
+| LG 65UM7400PDA (2019) | k5lp (Realtek) | 4.10.2 | ✅ Main test TV: sign-in, library, streaming in SDR and HDR, 4K60 and 1080p120, controllers, Wi-Fi |
 | LG OLED55C9PLA (2019) | O18 | 4.5 | ✅ Tested by the upstream project, see [technical notes](docs/TECHNICAL-NOTES.md#tested-hardware) |
 | Other models | | 4.x | ❔ Should work; reports are welcome |
 | Any model | | 5 or newer | ❔ Unknown |
@@ -256,7 +274,8 @@ The OpenNOW core can do these, but GFNwebOS doesn't offer them yet:
 - The parental PIN, pinging server regions, subscription and play-time details.
 - Microphone and voice chat; screenshots and recording.
 
-Not tried yet: 4K and 120 fps streams, free-tier accounts (ads in the queue) and most TV models.
+Not tried yet: free-tier accounts (ads in the queue) and most TV models. 4K and 120 fps were tried
+on one TV only ([technical notes](docs/TECHNICAL-NOTES.md#4k-and-120-fps)).
 Issues and pull requests are welcome: see [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
 
 ## Credits
