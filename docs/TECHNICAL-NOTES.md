@@ -264,6 +264,22 @@ only what the TV's decoder lists for the chosen codec and size, plus higher fram
 `crates/gfn-app/src/settings.rs`). A saved choice beyond that is lowered when Settings load. A TV
 without the file is offered everything, as before.
 
+The pipeline allocates the decoder against the declared `adaptiveStreaming` envelope, not the stream
+(PlxNative `docs/webos10-resource-allocation.md`). An OLED48A16LA (webOS 6.6) also refused 1440p120
+declared as it is, but plays it declared as `3840x2160@60`, the 4K resource it has, which has the
+pixel rate: 120 fps arriving, about 30 ms display lag (22–40 ms over 5-second windows), H.265 HDR,
+through the decoder restarts at HDR/SDR changes, at up to 79 Mbps with no packet lost. So frame rates
+above 60 are offered up to 2560x1440 while they fit the pixel rate, and the app declares a 4K60
+envelope for any picture bigger than Full HD at more than 60 fps (`crates/gfn-sink/src/starfish.rs`).
+A TV that refuses it ends the stream with a message.
+
+Bitrates: the same TV lists 50 Mbps for H.265 and AV1, and with 50 allowed the server sent at most
+about 41. With 100 allowed it sent up to 81 Mbps (1440p120 and 4K60 HDR) over 5 GHz Wi-Fi, with no
+packet lost, no gap and at most two packets repaired by error correction per session, and 4K60 HDR's
+display lag was about 61–64 ms against 65–90 at 50. So every bitrate up to GeForce NOW's 100 Mbps is
+offered; the default stays 50 for the 512 KiB receive buffer ([Wi-Fi](#wi-fi)), about 40 ms of
+video at 100 Mbps.
+
 ## Wi-Fi
 
 Over Wi-Fi the stream stuttered about every half second: the network paused (gaps of about 480 ms

@@ -322,6 +322,15 @@ pub fn decoder_factory(app_id: String, display: Rect) -> Arc<DecoderFactory> {
         };
         let mut payload = LoadPayload::live(codec, config.width, config.height, config.fps);
         payload.adaptive = needs_envelope(config.width, config.height, config.fps);
+        // A picture bigger than Full HD at more than 60 fps (1440p120) is refused at load when
+        // declared as it is ("601 Resource Allocation Error", an OLED48A16LA and a UM7400), as the
+        // pipeline allocates the decoder against the declared envelope. Declared as the decoder's 4K60
+        // resource, which has the pixel rate for it, the OLED48A16LA plays it: 120 fps, about 30 ms
+        // display lag, through HDR and SDR restarts.
+        if config.fps > 60 && (config.width > 1920 || config.height > 1088) {
+            (payload.width, payload.height, payload.fps) = (3840, 2160, 60);
+            eprintln!("starfish: {}x{}@{} declared as a 3840x2160@60 envelope", config.width, config.height, config.fps);
+        }
         let payload = tuned(payload);
         let adaptive = payload.adaptive;
         let video = StarfishVideo::open(OpenConfig {

@@ -14,7 +14,8 @@ use crate::lang::Language;
 pub const RESOLUTIONS: [(&str, &str); 4] =
     [("1280x720", "720p"), ("1920x1080", "1080p"), ("2560x1440", "1440p"), ("3840x2160", "4K")];
 pub const FRAME_RATES: [u32; 3] = [30, 60, 120];
-pub const BITRATES: [u32; 9] = [10, 15, 20, 25, 30, 40, 50, 60, 75];
+/// Up to the 100 Mbps GeForce NOW Ultimate streams at.
+pub const BITRATES: [u32; 10] = [10, 15, 20, 25, 30, 40, 50, 60, 75, 100];
 /// No "auto": the core starts an embedded stream with "auto" as H.264, which would hide H.265.
 /// [`codecs`] leaves out AV1 where the TV says it cannot decode it.
 pub const CODECS: [(&str, &str); 3] = [("h264", "H.264"), ("h265", "H.265"), ("av1", "AV1")];
@@ -72,7 +73,10 @@ fn fits(limit: DecoderLimit, width: u64, height: u64, fps: u64) -> bool {
     if width > limit.width || height > limit.height {
         return true; // a size the TV does not list is the server's to scale, not ours to refuse
     }
-    fps <= limit.fps || (width <= 1920 && height <= 1088 && width * height * fps <= limit.width * limit.height * limit.fps)
+    // Higher frame rates up to 2560x1440 while they fit in the decoder's pixel rate. Declared as they
+    // are, 1440p120 is refused at load ("601 Resource Allocation Error", a UM7400 and an OLED48A16LA);
+    // with a 4K60 envelope (gfn-sink's starfish.rs) the OLED48A16LA plays it.
+    fps <= limit.fps || (width <= 2560 && height <= 1440 && width * height * fps <= limit.width * limit.height * limit.fps)
 }
 
 /// A picture size and frame rate the account's membership includes.
@@ -119,14 +123,11 @@ fn frame_rates_in(config: Option<&Value>, codec: &str, resolution: &str) -> Vec<
     }
 }
 
-fn bitrates_in(config: Option<&Value>, codec: &str) -> Vec<u32> {
-    match config.and_then(|config| decoder_limit(config, codec)).and_then(|limit| limit.bitrate) {
-        Some(most) => {
-            let rates: Vec<u32> = BITRATES.iter().copied().filter(|&rate| u64::from(rate) <= most).collect();
-            if rates.is_empty() { BITRATES[..1].to_vec() } else { rates }
-        }
-        None => BITRATES.to_vec(),
-    }
+/// Every bitrate, above what the decoder lists too. An OLED48A16LA lists 50 Mbps for H.265 and
+/// AV1, yet with 100 allowed it took up to 81 Mbps (1440p120 and 4K60 HDR) over 5 GHz Wi-Fi with no
+/// packet lost; with 50 allowed the server sent at most about 41.
+fn bitrates_in(_config: Option<&Value>, _codec: &str) -> Vec<u32> {
+    BITRATES.to_vec()
 }
 
 /// The [`CODECS`] this TV can be offered.
@@ -402,7 +403,8 @@ mod tests {
         // Played on the TV: 720p and 1080p up to 120 fps, 1440p and 4K up to 60.
         assert_eq!(rates("h265", "1280x720"), [30, 60, 120]);
         assert_eq!(rates("h265", "1920x1080"), [30, 60, 120]);
-        assert_eq!(rates("h265", "2560x1440"), [30, 60]);
+        // 1440p120 fits the pixel rate; it plays through a 4K60 envelope (refused as declared).
+        assert_eq!(rates("h265", "2560x1440"), [30, 60, 120]);
         assert_eq!(rates("h265", "3840x2160"), [30, 60]);
         assert_eq!(rates("h264", "3840x2160"), [30]);
         // Nothing listed, nothing ruled out.
@@ -430,9 +432,9 @@ mod tests {
     }
 
     #[test]
-    fn bitrates_stop_at_what_the_decoder_lists() {
+    fn every_bitrate_is_offered() {
         let config: Value = serde_json::from_str(UM7400).unwrap();
-        assert_eq!(bitrates_in(Some(&config), "h265"), [10, 15, 20, 25, 30, 40, 50]);
+        assert_eq!(bitrates_in(Some(&config), "h265"), BITRATES);
         assert_eq!(bitrates_in(Some(&config), "av1"), BITRATES);
         assert_eq!(bitrates_in(None, "h265"), BITRATES);
     }
@@ -445,7 +447,7 @@ mod tests {
 
     #[test]
     fn steps_stop_at_the_ends() {
-        assert_eq!(step(&BITRATES, 75, true), 75);
+        assert_eq!(step(&BITRATES, 100, true), 100);
         assert_eq!(step(&BITRATES, 10, false), 10);
         assert_eq!(step(&BITRATES, 20, true), 25);
     }
