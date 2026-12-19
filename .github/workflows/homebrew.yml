@@ -1,0 +1,48 @@
+# Publishes the webOS Homebrew Channel repository on GitHub Pages: apps.json and the package manifest
+# for the latest release's .ipk (scripts/homebrew-repo.py). CI starts this after every release; it can
+# also be run by hand from the Actions tab.
+#
+# One-time setup: Settings > Pages > Build and deployment > Source: GitHub Actions.
+# It runs on main because the github-pages environment only accepts deployments from the default branch.
+name: Homebrew Channel repository
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - id: pages
+        uses: actions/configure-pages@v5
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          BASE_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          tag="$(gh release view --json tagName --jq .tagName)"
+          gh release download "$tag" --pattern '*.ipk' --dir dist
+          python3 scripts/homebrew-repo.py --ipk dist/*.ipk --base-url "$BASE_URL" --repo "$GH_REPO" --tag "$tag" --out site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

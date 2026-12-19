@@ -50,7 +50,9 @@ All work lands on `main`. Every push to `main` runs the tests in CI.
    - runs the tests;
    - builds `io.github.gfnwebos_X.Y.Z_arm.ipk` in the toolchain image;
    - publishes the GitHub release `vX.Y.Z` with the `.ipk`, `SHA256SUMS` and the notes, marked as
-     the latest.
+     the latest;
+   - starts [`homebrew.yml`](../.github/workflows/homebrew.yml), which rebuilds the Homebrew Channel
+     repository on GitHub Pages for that release (see below).
 
    It takes about 15 to 30 minutes the first time (the toolchain image is built once) and less
    afterwards. Follow it in the repository's **Actions** tab.
@@ -59,6 +61,26 @@ All work lands on `main`. Every push to `main` runs the tests in CI.
    library header, and offers to install it from its window, with the notes in the app's language. To
    try that window before a release, build the app with a lower version than the latest one and
    install it: it will offer the real release.
+
+## The Homebrew Channel repository
+
+The Homebrew Channel can install from extra repositories besides webosbrew's. This one is served on
+GitHub Pages at `https://admiraljunkie.github.io/GFNWebOS-webOS-6/apps.json` and holds a single
+package. [`scripts/homebrew-repo.py`](../scripts/homebrew-repo.py) writes it from the latest release's
+`.ipk`: `apps.json` (the index, with the manifest inline), `io.github.gfnwebos.manifest.json`, the
+icon and a description page. The `.ipk` itself stays on the GitHub release; the manifest names its
+URL and SHA-256, and the channel refuses a download whose hash differs.
+
+The JSON is served from Pages and not attached to the release because the channel's interface
+fetches it from the page, and GitHub's release downloads send no CORS header while Pages does.
+
+- **One-time setup:** Settings → Pages → Build and deployment → Source: **GitHub Actions**. Actions must
+  be enabled on the fork.
+- **After each release** CI starts the workflow on `main` (the `github-pages` environment deploys from
+  the default branch only). It can also be run by hand: Actions → **Homebrew Channel repository** →
+  **Run workflow**.
+- **Never replace a release's `.ipk` without running the workflow again**: the manifest would keep the
+  old hash and every install from the channel would fail.
 
 ## Why CI builds the .ipk
 

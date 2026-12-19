@@ -12,6 +12,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### English
+
+#### Added
+- Install and update the app from the Homebrew Channel: add this fork's repository in its Settings.
+
+#### Changed
+- Updates now come from this fork (AdmiralJunkie/GFNWebOS-webOS-6).
+
+#### Fixed
+- webOS 5 and newer: HDR switching, HDR Game mode and the frames-shown stat now work.
+
+### Español
+
+#### Novedades
+- Instala y actualiza la app desde el Homebrew Channel: añade el repositorio de este fork en sus Ajustes.
+
+#### Cambios
+- Las actualizaciones llegan ahora de este fork (AdmiralJunkie/GFNWebOS-webOS-6).
+
+#### Correcciones
+- webOS 5 y posteriores: ya funcionan el cambio a HDR, el modo Juego HDR y la estadística de fotogramas mostrados.
+
 ## [1.4.0] - 2026-12-19
 
 ### English

@@ -194,8 +194,23 @@ play, because those versions change how the media pipeline hands out decoders. I
 
 ## Installing
 
+### With the Homebrew Channel (rooted TVs)
+
+If your TV has the [Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel), add this
+fork's repository once and install and update the app from there:
+
+1. In the Homebrew Channel, open **Settings**.
+2. Under **Extra repositories**, add
+   `https://admiraljunkie.github.io/GFNWebOS-webOS-6/apps.json`.
+3. Go back: **GFN webOS** is in the list. Open it and choose **Install**.
+
+The repository always offers the latest release, and the channel checks the package's SHA-256 before
+installing it.
+
+### By hand
+
 1. **Download** `io.github.gfnwebos_<version>_arm.ipk` from the
-   [latest release](https://github.com/Maurxp/GFNwebOS/releases/latest). The release also lists
+   [latest release](https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/releases/latest). The release also lists
    its SHA-256 in `SHA256SUMS`.
 2. **Put the TV in Developer Mode**, or use a rooted TV. webosbrew's
    [Developer Mode guide](https://www.webosbrew.org/devmode/) explains it step by step.
