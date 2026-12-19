@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-19
+
 ### English
 
 #### Added
@@ -240,7 +242,8 @@ La primera versión de GFNwebOS.
 - Tirones cada medio segundo por Wi-Fi: la búsqueda de Wi-Fi Direct se pausa durante el juego.
 - Tiempos de cuadro parejos para el decodificador cuando los cuadros llegan desiguales por Wi-Fi.
 
-[Unreleased]: https://github.com/Maurxp/GFNwebOS/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/101162c...v1.4.1
 [1.4.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/Maurxp/GFNwebOS/compare/v1.2.0...v1.2.1
