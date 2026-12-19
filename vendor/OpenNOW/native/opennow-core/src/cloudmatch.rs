@@ -1440,7 +1440,8 @@ fn build_create_body(app_id: &str, params: &Value, settings: &Value, device_id: 
         _ => requested_color,
     };
     let cloud_gsync = resolved_cloud_gsync(settings);
-    let reflex = cloud_gsync || fps >= 120;
+    // Reflex trims the cloud PC's render queue; an embedder may ask for it at any frame rate.
+    let reflex = setting_bool(settings, "enableReflex", false) || cloud_gsync || fps >= 120;
     let persistence = setting_bool(settings, "enablePersistingInGameSettings", true)
         && params["supportsInGameSettingsPersistence"].as_bool() == Some(true);
     let metadata = vec![
@@ -5575,6 +5576,16 @@ mod tests {
             let info = session_info(&payload, &base, "auto", "123", "device").unwrap();
             assert_eq!(info["negotiatedStreamProfile"]["codec"], expected);
         }
+    }
+
+    #[test]
+    fn reflex_is_asked_for_at_any_frame_rate_when_the_embedder_wants_it() {
+        let reflex = |settings: Value| {
+            build_create_body("123", &json!({}), &settings, "device")["sessionRequestData"]["requestedStreamingFeatures"]["reflex"].clone()
+        };
+        assert_eq!(reflex(json!({"fps":60})), json!(false));
+        assert_eq!(reflex(json!({"fps":60,"enableReflex":true})), json!(true));
+        assert_eq!(reflex(json!({"fps":120})), json!(true));
     }
 
     #[test]

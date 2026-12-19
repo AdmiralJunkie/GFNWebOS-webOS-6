@@ -157,6 +157,8 @@ impl StreamSettings {
             // CloudMatch accepts HDR from a "Linux" client but never turns it on in the cloud PC;
             // presenting as Windows (a setting in our OpenNOW fork) gets a real HDR session.
             ("reportedPlatform", json!(if self.hdr { "windows" } else { "auto" })),
+            // NVIDIA Reflex in the cloud PC, which the core asks for on its own only at 120 fps.
+            ("enableReflex", json!(true)),
         ]
     }
 }
