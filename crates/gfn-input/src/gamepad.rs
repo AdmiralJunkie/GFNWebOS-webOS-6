@@ -87,6 +87,11 @@ impl Gamepads {
         (0..SLOTS).filter(|&slot| self.slots[slot].instance_id.is_some()).map(|slot| self.report(slot)).collect()
     }
 
+    /// The controller playing in `slot`.
+    pub fn in_slot(&self, slot: usize) -> Option<i32> {
+        self.slots.get(slot)?.instance_id
+    }
+
     fn slot(&self, instance_id: i32) -> Option<usize> {
         self.slots.iter().position(|s| s.instance_id == Some(instance_id))
     }

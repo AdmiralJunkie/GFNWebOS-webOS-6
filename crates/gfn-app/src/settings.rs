@@ -124,6 +124,8 @@ pub struct StreamSettings {
     pub big_picture: bool,
     /// Put the TV's picture mode on Game while a game streams ([`gfn_luna::picture`]).
     pub tv_game_mode: bool,
+    /// Let games vibrate the controller.
+    pub vibration: bool,
     /// Of the interface and, where they offer it, the games.
     pub language: Language,
 }
@@ -148,6 +150,7 @@ impl Default for StreamSettings {
             regions: BTreeMap::new(),
             big_picture: true,
             tv_game_mode: true,
+            vibration: true,
             language: Language::of_tv(),
         }
     }
@@ -183,6 +186,7 @@ impl StreamSettings {
         settings.fit_to_decoder();
         settings.big_picture = stored["bigPicture"].as_bool().unwrap_or(settings.big_picture);
         settings.tv_game_mode = stored["tvGameMode"].as_bool().unwrap_or(settings.tv_game_mode);
+        settings.vibration = stored["vibration"].as_bool().unwrap_or(settings.vibration);
         settings.language = stored["language"].as_str().and_then(Language::from_code).unwrap_or(settings.language);
         for (provider, url) in stored["regions"].as_object().into_iter().flatten() {
             if let Some(url) = url.as_str() {
@@ -233,6 +237,7 @@ impl StreamSettings {
             "regions": self.regions,
             "bigPicture": self.big_picture,
             "tvGameMode": self.tv_game_mode,
+            "vibration": self.vibration,
             "language": self.language.code(),
         })
     }
@@ -301,6 +306,7 @@ mod tests {
             regions: BTreeMap::from([("dg".to_owned(), "https://bog.example/".to_owned())]),
             big_picture: false,
             tv_game_mode: false,
+            vibration: false,
             language: Language::Spanish,
         };
         chosen.save(&path).unwrap();

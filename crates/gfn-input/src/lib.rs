@@ -10,6 +10,7 @@ pub mod evdev;
 mod gamepad;
 mod keymap;
 mod mouse;
+pub mod rumble;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -294,6 +295,11 @@ impl InputCapture {
         if let Some(input) = self.gamepads.connect(instance_id) {
             self.queue.push(input);
         }
+    }
+
+    /// The controller playing in the game's `slot` (0 to 3).
+    pub fn controller_in_slot(&self, slot: u8) -> Option<i32> {
+        self.gamepads.in_slot(usize::from(slot))
     }
 
     pub fn controller_disconnected(&mut self, instance_id: i32) {

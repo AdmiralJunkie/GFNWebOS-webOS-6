@@ -632,6 +632,8 @@ impl App {
                     *hint_until = Instant::now() + HINT_FOR;
                 }
             }
+            // Handled by the main loop, which owns the controllers.
+            Progress::Rumble { .. } => {}
             Progress::MenuRequested => {
                 if self.stream_has_input() {
                     self.open_stream_menu(input);
@@ -1582,10 +1584,11 @@ enum SettingRow {
     Region,
     Launcher,
     TvGameMode,
+    Vibration,
 }
 
 impl SettingRow {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Language,
         Self::Resolution,
         Self::FrameRate,
@@ -1596,6 +1599,7 @@ impl SettingRow {
         Self::Region,
         Self::Launcher,
         Self::TvGameMode,
+        Self::Vibration,
     ];
 
     fn label(self) -> &'static str {
@@ -1611,6 +1615,7 @@ impl SettingRow {
             Self::Region => tr!("Server region", "Región del servidor"),
             Self::Launcher => tr!("Steam opens in", "Steam se abre en"),
             Self::TvGameMode => tr!("TV Game mode while playing", "Modo Juego de la TV al jugar"),
+            Self::Vibration => tr!("Controller vibration", "Vibración del mando"),
         }
     }
 
@@ -1625,6 +1630,7 @@ impl SettingRow {
             Self::Player => tr!("Starfish is the TV's media player. NDL feeds the decoder directly and may respond faster, but plays only H.264 without HDR (choosing it selects H.264). Experimental.", "Starfish es el reproductor de la TV. NDL usa el decodificador directamente y puede responder más rápido, pero solo admite H.264 sin HDR (al elegirlo se selecciona H.264). Experimental."),
             Self::Region => tr!("The data centre to play from, kept for each provider. Automatic lets the service choose; a nearer one responds faster.", "El centro de datos desde donde juegas, guardado por proveedor. En Automático elige el servicio; uno más cercano responde más rápido."),
             Self::Launcher => tr!("Big Picture can be used with a controller. Desktop is the normal Steam window, for a mouse and keyboard.", "Big Picture se maneja con un control. Escritorio es la ventana normal de Steam, para ratón y teclado."),
+            Self::Vibration => tr!("Lets games vibrate your controller. Works with controllers plugged in by USB cable.", "Deja que los juegos hagan vibrar tu mando. Funciona con mandos conectados por cable USB."),
             Self::TvGameMode => tr!("Less delay: the TV skips its picture processing while you play, in SDR and HDR. Your picture modes come back when the game ends.", "Menos retardo: la TV se salta su procesado de imagen mientras juegas, en SDR y en HDR. Tus modos de imagen vuelven al terminar el juego."),
         }
     }
@@ -1652,6 +1658,11 @@ fn settings_arrow_rects(index: usize) -> (Rect, Rect) {
 }
 
 impl App {
+    /// Whether games may vibrate the controller.
+    pub fn vibration(&self) -> bool {
+        self.stream_settings.vibration
+    }
+
     fn setting_value(&self, row: SettingRow) -> String {
         let s = &self.stream_settings;
         match row {
@@ -1678,6 +1689,7 @@ impl App {
             }
             SettingRow::Launcher => if s.big_picture { "Big Picture" } else { tr!("Desktop", "Escritorio") }.to_owned(),
             SettingRow::TvGameMode => (if s.tv_game_mode { tr!("On", "Activado") } else { tr!("Off", "Desactivado") }).to_owned(),
+            SettingRow::Vibration => (if s.vibration { tr!("On", "Activado") } else { tr!("Off", "Desactivado") }).to_owned(),
         }
     }
 
@@ -1731,6 +1743,7 @@ impl App {
             }
             SettingRow::Launcher => s.big_picture = !s.big_picture,
             SettingRow::TvGameMode => s.tv_game_mode = next(&[false, true], s.tv_game_mode, forward, wrap),
+            SettingRow::Vibration => s.vibration = next(&[false, true], s.vibration, forward, wrap),
         }
         self.stream_settings.fit_to_decoder();
         if let Err(error) = self.stream_settings.save(&self.settings_path) {

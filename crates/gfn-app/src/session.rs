@@ -46,6 +46,8 @@ pub enum Progress {
     Stats(Stats),
     /// The controller's Guide button: the user wants the stream menu.
     MenuRequested,
+    /// The game vibrates the controller in `slot`: strong and weak motors, 0 to 65535.
+    Rumble { slot: u8, strong: u16, weak: u16, duration: Duration },
     /// The stream stopped arriving; the seat is being taken up again. `Started` or `Ended` follows.
     Lost,
     Ended(Option<String>),
@@ -120,6 +122,17 @@ impl Stats {
             display_lag_ms: gfn_sink::display_lag_ms(),
         }
     }
+}
+
+/// The engine's `controller-rumble` event.
+fn rumble(event: &Value) -> Option<Progress> {
+    let motor = |key: &str| event[key].as_u64().and_then(|value| u16::try_from(value).ok());
+    Some(Progress::Rumble {
+        slot: u8::try_from(event["controllerId"].as_u64()?).ok()?,
+        strong: motor("lowFrequency")?,
+        weak: motor("highFrequency")?,
+        duration: Duration::from_millis(event["durationMs"].as_u64().unwrap_or(0)),
+    })
 }
 
 pub struct Launch {
@@ -515,6 +528,11 @@ fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, send: &Report<'_>) -
             }
             "overlay-request" => send(Progress::MenuRequested),
             "telemetry" => send(Progress::Stats(Stats::from_telemetry(&event))),
+            "controller-rumble" => {
+                if let Some(rumble) = rumble(&event) {
+                    send(rumble);
+                }
+            }
             "error" => return Stream::Over(Err(event["message"].as_str().unwrap_or("stream error").to_owned())),
             _ => {}
         }
@@ -641,5 +659,17 @@ mod tests {
         let stats = Stats::from_telemetry(&json!({"type": "telemetry", "framesPerSecond": 59.5, "pingMs": null}));
         assert_eq!(stats.fps, Some(59.5));
         assert_eq!(stats.ping_ms, None);
+    }
+
+    #[test]
+    fn rumble_events_name_the_slot_and_both_motors() {
+        let event = json!({"type": "controller-rumble", "controllerId": 1, "lowFrequency": 65535, "highFrequency": 300, "durationMs": 120});
+        match rumble(&event) {
+            Some(Progress::Rumble { slot, strong, weak, duration }) => {
+                assert_eq!((slot, strong, weak, duration), (1, 65535, 300, Duration::from_millis(120)));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(rumble(&json!({"controllerId": 1})).is_none());
     }
 }

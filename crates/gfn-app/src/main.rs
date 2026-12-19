@@ -382,6 +382,12 @@ fn run(args: &[String]) -> Result<(), String> {
             }
         }
         while let Ok(update) = updates.try_recv() {
+            if let Update::Session(session::Progress::Rumble { slot, strong, weak, duration }) = update {
+                if let (true, Some(pads), Some(id)) = (app.vibration(), pads.as_ref(), input.controller_in_slot(slot)) {
+                    pads.rumble(id, strong, weak, duration);
+                }
+                continue;
+            }
             app.update(update, &mut input);
         }
         controller_use.streaming(app.is_streaming());

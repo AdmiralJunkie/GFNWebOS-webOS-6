@@ -6,7 +6,10 @@
 //! with the desktop. Which evdev code is which button depends on the kernel driver; the layouts
 //! below cover hid-generic (Xbox, 8BitDo) and both generations of hid-sony.
 
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
+
+use crate::rumble::Command;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PadEvent {
@@ -21,6 +24,7 @@ pub enum PadEvent {
 /// Background reader of every connected controller. Inert off Linux.
 pub struct Pads {
     events: Receiver<PadEvent>,
+    rumble: Sender<Command>,
 }
 
 impl Pads {
@@ -28,14 +32,28 @@ impl Pads {
     /// that sleeps waiting for input.
     pub fn spawn(wake: impl Fn() + Send + 'static) -> Self {
         let (sender, events) = channel();
+        let (rumble, rumble_commands) = channel();
         #[cfg(target_os = "linux")]
-        std::thread::Builder::new()
-            .name("evdev-pads".into())
-            .spawn(move || linux::run(&sender, &wake))
-            .expect("spawning the controller reader");
+        {
+            let attach = rumble.clone();
+            std::thread::Builder::new()
+                .name("evdev-pads".into())
+                .spawn(move || linux::run(&sender, &attach, &wake))
+                .expect("spawning the controller reader");
+            std::thread::Builder::new()
+                .name("rumble".into())
+                .spawn(move || crate::rumble::linux::run(&rumble_commands))
+                .expect("spawning the rumble writer");
+        }
         #[cfg(not(target_os = "linux"))]
-        let _ = (sender, wake);
-        Self { events }
+        let _ = (sender, wake, rumble_commands);
+        Self { events, rumble }
+    }
+
+    /// Vibrates controller `id`: strong (low-frequency) and weak motors from 0 to 65535, for
+    /// `duration`. A controller that cannot vibrate is skipped.
+    pub fn rumble(&self, id: i32, strong: u16, weak: u16, duration: Duration) {
+        let _ = self.rumble.send(Command::Set { id, strong, weak, duration });
     }
 
     pub fn try_recv(&self) -> Option<PadEvent> {
@@ -198,10 +216,13 @@ mod linux {
 
     use super::PadEvent;
     use super::layout::{self, Layout, Target};
+    use crate::rumble::{self, Command};
 
     const EV_SYN: u16 = 0x00;
     const EV_KEY: u16 = 0x01;
     const EV_ABS: u16 = 0x03;
+    const EV_FF: u16 = 0x15;
+    const FF_MAX: usize = 0x7f;
     const SYN_REPORT: u16 = 0;
     const KEY_MAX: usize = 0x2ff;
     const ABS_MAX: usize = 0x3f;
@@ -240,7 +261,7 @@ mod linux {
         }
     }
 
-    pub fn run(sender: &Sender<PadEvent>, wake: &dyn Fn()) {
+    pub fn run(sender: &Sender<PadEvent>, rumble: &Sender<Command>, wake: &dyn Fn()) {
         let mut pads: Vec<Pad> = Vec::new();
         // Nodes looked at and found not to be controllers (or unreadable), until they go away.
         let mut skipped: HashSet<String> = HashSet::new();
@@ -256,7 +277,10 @@ mod linux {
                         continue;
                     }
                     match open(&node, next_id) {
-                        Some(pad) => {
+                        Some((pad, target)) => {
+                            if let Some(target) = target {
+                                let _ = rumble.send(Command::Attach(pad.id, target));
+                            }
                             let _ = sender.send(PadEvent::Added { id: pad.id, name: device_name(pad.fd) });
                             next_id += 1;
                             pads.push(pad);
@@ -292,6 +316,7 @@ mod linux {
             for index in gone.into_iter().rev() {
                 let pad = pads.remove(index);
                 eprintln!("evdev: {} removed", pad.node);
+                let _ = rumble.send(Command::Detach(pad.id));
                 let _ = sender.send(PadEvent::Removed { id: pad.id });
             }
             if woke {
@@ -335,7 +360,12 @@ mod linux {
         String::from_utf8_lossy(&buffer[..end]).into_owned()
     }
 
-    fn open(node: &str, id: i32) -> Option<Pad> {
+    /// The node itself, when its driver can make the controller vibrate.
+    fn rumble_node(node: &str, fd: i32) -> Option<String> {
+        rumble::linux::offers_rumble(&bits(fd, EV_FF, FF_MAX)).then(|| node.to_owned())
+    }
+
+    fn open(node: &str, id: i32) -> Option<(Pad, Option<String>)> {
         let path = CString::new(node).ok()?;
         let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC) };
         if fd < 0 {
@@ -367,7 +397,8 @@ mod linux {
             "evdev: {node} \"{name}\" {vendor:04x}:{product:04x} layout={} grabbed={grabbed} keys={:x?} abs={:x?} ranges={:?}",
             layout.name, keys, abs, ranges
         );
-        Some(Pad { id, fd, node: node.to_owned(), layout, ranges, hat: (0, 0) })
+        let target = rumble_node(node, fd);
+        Some((Pad { id, fd, node: node.to_owned(), layout, ranges, hat: (0, 0) }, target))
     }
 
     /// Reads what is queued; false once the device is gone.
