@@ -85,6 +85,14 @@ pub struct PlanSize {
 
 /// The most frames per second the plan gives `resolution`: the best of its sizes that cover it.
 /// `None` when the plan doesn't include it; with no sizes known, no limit.
+/// Whether streams of this codec play at this size on the TV. NVIDIA sends 4K H.264 at level 5.2
+/// (3840x2160, 4 reference frames); an OLED48A16LA's decoder (webOS 6.6) took it without showing a
+/// single picture, although the TV lists H.264 up to 4096x2304, and no TV has shown it yet. 4K
+/// plays with H.265 or AV1, which are also the faster and sharper choices there.
+fn codec_takes(tv: bool, codec: &str, resolution: &str) -> bool {
+    !(tv && codec == "h264" && resolution == "3840x2160")
+}
+
 fn plan_fps(sizes: &[PlanSize], resolution: &str) -> Option<u32> {
     if sizes.is_empty() {
         return Some(u32::MAX);
@@ -220,7 +228,11 @@ impl StreamSettings {
 
     /// The [`RESOLUTIONS`] the account's membership includes.
     pub fn resolutions(&self) -> Vec<&'static str> {
-        let included: Vec<&str> = RESOLUTIONS.iter().map(|(v, _)| *v).filter(|r| plan_fps(&self.plan, r).is_some()).collect();
+        let included: Vec<&str> = RESOLUTIONS
+            .iter()
+            .map(|(v, _)| *v)
+            .filter(|r| plan_fps(&self.plan, r).is_some() && codec_takes(TV, &self.codec, r))
+            .collect();
         if included.is_empty() { vec![RESOLUTIONS[0].0] } else { included }
     }
 
@@ -329,6 +341,15 @@ pub fn step<T: PartialEq + Copy>(choices: &[T], current: T, forward: bool) -> T 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_4k_with_h264_on_the_tv() {
+        assert!(!codec_takes(true, "h264", "3840x2160"));
+        assert!(codec_takes(true, "h264", "2560x1440"));
+        assert!(codec_takes(true, "h265", "3840x2160"));
+        assert!(codec_takes(true, "av1", "3840x2160"));
+        assert!(codec_takes(false, "h264", "3840x2160"), "the simulator's decoders do 4K");
+    }
 
     #[test]
     fn round_trips_and_ignores_values_it_does_not_offer() {

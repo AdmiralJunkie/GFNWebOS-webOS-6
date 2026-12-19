@@ -12,6 +12,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### English
+
+#### Fixed
+- 4K with H.264 no longer leaves "Starting the stream" on screen while the sound plays: the TV's decoder takes NVIDIA's 4K H.264 without showing a picture, so H.264 now goes up to 1440p and 4K uses H.265 or AV1.
+- A stream whose decoder never shows a picture ends after about 15 seconds with a message, instead of waiting for good.
+
+### Español
+
+#### Correcciones
+- 4K con H.264 ya no deja «Iniciando la transmisión» en pantalla mientras suena el audio: el decodificador de la TV acepta el H.264 4K de NVIDIA sin mostrar imagen, así que H.264 llega ahora hasta 1440p y 4K usa H.265 o AV1.
+- Una transmisión cuyo decodificador nunca muestra imagen termina tras unos 15 segundos con un mensaje, en lugar de esperar para siempre.
+
 ## [1.4.2] - 2026-12-19
 
 ### English

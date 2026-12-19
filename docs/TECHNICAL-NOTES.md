@@ -147,6 +147,19 @@ Moonlight rewrites the H.264 header for some decoders for that reason. To see wh
 carry, the app logs the header at the first keyframe and whenever it changes (`video: H.264 SPS …`,
 `crates/gfn-sink/src/headers.rs`).
 
+What the OLED48A16LA logged (1.4.2): NVIDIA's H.264 at 1080p and 4K already says no reordering
+(`poc-type=2 max-num-reorder-frames=0`), with `max-dec-frame-buffering=4` and 4 reference frames;
+H.265 at 4K says `max-dec-pic-buffering=5 max-num-reorder-pics=0`. So reordering isn't what H.264
+waits for. It may be the decoder holding as many frames as `max_dec_frame_buffering` allows (4 at 60
+fps is about 67 ms, near the gap to H.265), which a rewrite can't take below the 4 reference frames
+without breaking the standard. At 120 fps the same TV showed H.265 1080p frames about 30 ms after they
+arrived (25–42 ms), against about 50–60 ms at 60 fps.
+
+4K H.264 (level 5.2) never showed a picture on that TV: the pipeline loaded, took every frame and
+reported none shown, though the TV lists H.264 up to 4096x2304. H.264 is no longer offered at 4K
+on TVs, and a decoder that shows no picture in its first 5 s is reopened and, after three tries,
+ends the stream with a message.
+
 Before that, every video packet has to be decrypted (AES-256-GCM), and in software that took 259 µs
 each on the UM7400: 76% of a core, and about 10 ms for a frame of 40 packets. The processor has
 instructions for it (`aes pmull` in `/proc/cpuinfo`), but the Rust libraries only use them in 64-bit
