@@ -31,6 +31,25 @@ const ES_VIDEO: c_int = 1;
 const CB_FRAME_READY: c_int = 0;
 const CB_ERROR: c_int = 18;
 const CB_UNLOAD_COMPLETED: c_int = 23;
+/// `PF_EVENT_TYPE_STR_STATE_UPDATE__ENDOFSTREAM`. webOS 5 added two callback types right after
+/// it, so every type above it is 2 higher than on webOS 4: the HDR callback (42) arrives as 44,
+/// and the sink's dropped and displayed counters (46, 47) as 48 and 49. Kodi compensates the other
+/// way (`if (webOSVersion < 5 && type > ENDOFSTREAM) type += 2`), and PlxNative documents the same
+/// shift (docs/webos5-port.md, section 5).
+const CB_END_OF_STREAM: c_int = 28;
+/// The two types webOS 5 inserted have no webOS 4 meaning, so they are moved out of the way.
+const CB_WEBOS5_ONLY: c_int = 1000;
+
+/// The callback type in webOS 4 numbering, which is what every constant in this crate and its
+/// callers is written in. The exported-window video plane exists on webOS 5 and newer only, so it
+/// tells which numbering the pipeline uses.
+fn webos4_kind(kind: c_int, webos5: bool) -> c_int {
+    match kind {
+        _ if !webos5 || kind <= CB_END_OF_STREAM => kind,
+        29 | 30 => CB_WEBOS5_ONLY + kind,
+        _ => kind - 2,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoPlane {
@@ -360,9 +379,10 @@ fn picture_size(info: &str) -> Option<(u32, u32)> {
     Some((number("\"width\":")?, number("\"height\":")?))
 }
 
-fn on_pipeline_event(epoch: c_uint, kind: c_int, num: i64, message: &str) {
+fn on_pipeline_event(epoch: c_uint, raw_kind: c_int, num: i64, message: &str) {
+    let kind = webos4_kind(raw_kind, video_plane() == VideoPlane::Exported);
     if kind != CB_FRAME_READY && kind != 46 && kind != 47 {
-        eprintln!("starfish: event epoch={epoch} type={kind} num={num} {message}");
+        eprintln!("starfish: event epoch={epoch} type={raw_kind} num={num} {message}");
     }
     let mut session = lock_session();
     let Some(state) = session.as_mut().filter(|s| s.epoch == epoch) else {
@@ -426,6 +446,24 @@ mod tests {
 
     /// The tests share the process-wide session.
     static SERIAL: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn webos5_callback_types_are_read_in_webos4_numbering() {
+        // webOS 4: unchanged.
+        for kind in [0, 18, 23, 28, 29, 42, 46, 47] {
+            assert_eq!(webos4_kind(kind, false), kind);
+        }
+        // webOS 5+: up to end-of-stream unchanged, above it 2 lower.
+        for kind in [CB_FRAME_READY, CB_ERROR, CB_UNLOAD_COMPLETED, CB_END_OF_STREAM] {
+            assert_eq!(webos4_kind(kind, true), kind);
+        }
+        assert_eq!(webos4_kind(44, true), 42); // HDR
+        assert_eq!(webos4_kind(48, true), 46); // dropped
+        assert_eq!(webos4_kind(49, true), 47); // displayed
+        // The two new types don't pass for webOS 4's 27 and 28.
+        assert!(webos4_kind(29, true) > 100 && webos4_kind(30, true) > 100);
+        assert_ne!(webos4_kind(29, true), webos4_kind(30, true));
+    }
 
     #[test]
     fn events_for_a_retired_epoch_are_ignored() {
