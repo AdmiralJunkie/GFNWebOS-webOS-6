@@ -12,6 +12,58 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-19
+
+### English
+
+#### Added
+- 4K at 60 fps and 1080p at 120 fps, if your membership and the game offer them.
+- At 120 fps the picture reaches the screen about 20 ms sooner, even on a 60 Hz TV.
+- The TV switches to its Game picture mode while you play, in SDR and HDR, and back afterwards.
+- Vibration for controllers on a USB cable, with a switch in Settings.
+- The stats show frames arriving, frames the TV shows, late frames and the controller delay.
+- **My account** in Settings: your membership, the play time left, when the period ends and the best picture it includes.
+- **Diagnostics** in Settings: a report of the app's last runs, your TV and your settings, without e-mail addresses or passwords, that your phone downloads with a QR code to send to the developer.
+- The app keeps a log of its last three runs, which survives turning the TV off.
+
+#### Changed
+- Settings are arranged in sections (Picture, Play, General and My account) with a bar at the top.
+- Each account keeps its own settings.
+- Settings offer only what your TV can play and your membership includes, so a Performance account isn't offered 4K or 120 fps.
+- The maximum bitrate starts at 50 Mbps.
+- Controller presses reach the game up to 10 ms sooner.
+- NVIDIA Reflex is asked for at every frame rate, not only at 120 fps.
+- The stats no longer show the decode time on the TV: it didn't measure the decoding.
+
+#### Fixed
+- 4K games ended at once with a decoder error.
+- 1080p at 120 fps showed coloured noise instead of the game.
+
+### Español
+
+#### Novedades
+- 4K a 60 fps y 1080p a 120 fps, si tu membresía y el juego los ofrecen.
+- A 120 fps la imagen llega a la pantalla unos 20 ms antes, incluso en una TV de 60 Hz.
+- La TV pasa a su modo de imagen Juego mientras juegas, en SDR y HDR, y vuelve al terminar.
+- Vibración para mandos conectados por cable USB, con un interruptor en Ajustes.
+- Las estadísticas muestran los cuadros que llegan, los que muestra la TV, los que llegan tarde y el retraso del mando.
+- **Mi cuenta** en Ajustes: tu membresía, el tiempo de juego restante, cuándo termina el periodo y la mejor imagen que incluye.
+- **Diagnóstico** en Ajustes: un informe de las últimas ejecuciones de la app, tu TV y tus ajustes, sin correos ni contraseñas, que tu celular descarga con un código QR para enviarlo al desarrollador.
+- La app guarda un registro de sus tres últimas ejecuciones, que sobrevive a apagar la TV.
+
+#### Cambios
+- Ajustes se organiza por secciones (Imagen, Juego, General y Mi cuenta) con una barra arriba.
+- Cada cuenta guarda sus propios ajustes.
+- Ajustes solo ofrece lo que tu TV puede reproducir y lo que incluye tu membresía, así que a una cuenta Performance no se le ofrece 4K ni 120 fps.
+- La tasa de bits máxima empieza en 50 Mbps.
+- Las pulsaciones del mando llegan al juego hasta 10 ms antes.
+- NVIDIA Reflex se pide en cualquier tasa de cuadros, no solo a 120 fps.
+- Las estadísticas ya no muestran el tiempo de decodificación en la TV: no medía la decodificación.
+
+#### Correcciones
+- Los juegos en 4K se cerraban al instante con un error del decodificador.
+- 1080p a 120 fps mostraba ruido de colores en vez del juego.
+
 ## [1.3.0] - 2026-12-16
 
 ### English
@@ -166,7 +218,8 @@ La primera versión de GFNwebOS.
 - Tirones cada medio segundo por Wi-Fi: la búsqueda de Wi-Fi Direct se pausa durante el juego.
 - Tiempos de cuadro parejos para el decodificador cuando los cuadros llegan desiguales por Wi-Fi.
 
-[Unreleased]: https://github.com/Maurxp/GFNwebOS/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/Maurxp/GFNwebOS/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/Maurxp/GFNwebOS/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.1.0...v1.2.0
