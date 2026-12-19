@@ -514,6 +514,7 @@ impl App {
         match button {
             Header::Settings => {
                 self.settings_focus = 0;
+                self.settings_on_tabs = true;
                 self.screen = Screen::Settings;
             }
             Header::Controllers => self.open_controllers(),

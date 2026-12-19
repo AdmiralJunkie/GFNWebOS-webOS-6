@@ -112,6 +112,55 @@ impl SavedAccount {
     }
 }
 
+/// The account's membership, as the service reports it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    /// FREE, PERFORMANCE, ULTIMATE and so on, as the service names it.
+    pub tier: String,
+    pub unlimited: bool,
+    /// Hours of play left in this period, and its total, where the plan counts them.
+    pub hours: Option<(f64, f64)>,
+    /// When this period ends: YYYY-MM-DD.
+    pub period_ends: Option<String>,
+    /// The picture sizes and frame rates the plan includes, biggest first.
+    pub sizes: Vec<crate::settings::PlanSize>,
+    /// Permanent game storage, used and total, in GB.
+    pub storage: Option<(f64, f64)>,
+}
+
+impl Plan {
+    /// The tier as people know it: "Ultimate", not "ULTIMATE".
+    pub fn tier_name(&self) -> String {
+        let mut words = Vec::new();
+        for word in self.tier.split(['_', ' ']).filter(|w| !w.is_empty()) {
+            let mut chars = word.chars();
+            let first = chars.next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default();
+            words.push(first + &chars.as_str().to_lowercase());
+        }
+        words.join(" ")
+    }
+}
+
+/// Reads `account.subscription.get`'s answer; `None` when it carries no tier.
+fn plan(answer: &Value) -> Option<Plan> {
+    let s = &answer["subscription"];
+    let tier = s["membershipTier"].as_str().filter(|t| !t.is_empty())?.to_owned();
+    let unlimited = s["isUnlimited"].as_bool().unwrap_or(false);
+    let hours = match (s["remainingHours"].as_f64(), s["totalHours"].as_f64()) {
+        (Some(left), Some(total)) if !unlimited && total > 0.0 => Some((left, total)),
+        _ => None,
+    };
+    let period_ends = s["currentSpanEndDateTime"].as_str().and_then(|t| t.get(..10)).map(str::to_owned);
+    let size = |v: &Value| Some(crate::settings::PlanSize {
+        width: u32::try_from(v["width"].as_u64()?).ok()?,
+        height: u32::try_from(v["height"].as_u64()?).ok()?,
+        fps: u32::try_from(v["fps"].as_u64()?).ok()?,
+    });
+    let sizes = s["entitledResolutions"].as_array().into_iter().flatten().filter_map(size).collect();
+    let storage = s["storageAddon"].as_object().and_then(|_| Some((s["storageAddon"]["usedGb"].as_f64()?, s["storageAddon"]["sizeGb"].as_f64()?)));
+    Some(Plan { tier, unlimited, hours, period_ends, sizes, storage })
+}
+
 /// A data centre the signed-in provider streams from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Region {
@@ -180,6 +229,8 @@ pub enum Progress {
     Library(Vec<Game>),
     /// Genre code to display name, once known.
     Genres(HashMap<String, String>),
+    /// The account's membership, once known; `None` when the service did not say.
+    Plan(Option<Plan>),
     Failed(String),
 }
 
@@ -331,6 +382,23 @@ fn show_library(call: &Call<'_>, send: &dyn Fn(Progress)) {
             send(Progress::Regions(regions));
         }
         Err(error) => eprintln!("regions: {error}"),
+    }
+    // What the membership includes: shown under My account, and the most Settings offer.
+    match call("account.subscription.get", json!({}), 30) {
+        Ok(answer) => {
+            let plan = plan(&answer);
+            match &plan {
+                Some(plan) => {
+                    let biggest = plan.sizes.iter().max_by_key(|s| (s.width * s.height, s.fps));
+                    let fastest = plan.sizes.iter().max_by_key(|s| (s.fps, s.width * s.height));
+                    let show = |s: Option<&crate::settings::PlanSize>| s.map_or_else(|| "-".to_owned(), |s| format!("{}x{}@{}", s.width, s.height, s.fps));
+                    println!("plan: {}, {} sizes, biggest {}, fastest {}", plan.tier, plan.sizes.len(), show(biggest), show(fastest));
+                }
+                None => println!("plan: not given"),
+            }
+            send(Progress::Plan(plan));
+        }
+        Err(error) => eprintln!("plan: {error}"),
     }
 }
 
@@ -674,6 +742,29 @@ fn rating(ratings: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_plan_keeps_its_tier_time_sizes_and_storage() {
+        let answer = json!({"subscription": {
+            "membershipTier": "PERFORMANCE", "isUnlimited": false, "remainingHours": 82.5, "totalHours": 100.0,
+            "currentSpanEndDateTime": "2027-01-12T05:00:00Z",
+            "entitledResolutions": [{"width": 2560, "height": 1440, "fps": 60}, {"width": 1920, "height": 1080, "fps": 60}, {"width": "x"}],
+            "storageAddon": {"usedGb": 12.5, "sizeGb": 100.0}
+        }});
+        let performance = plan(&answer).expect("a tier");
+        assert_eq!(performance.tier_name(), "Performance");
+        assert_eq!(performance.hours, Some((82.5, 100.0)));
+        assert_eq!(performance.period_ends.as_deref(), Some("2027-01-12"));
+        assert_eq!(performance.sizes.len(), 2);
+        assert_eq!(performance.storage, Some((12.5, 100.0)));
+        let unlimited = plan_of(json!({"membershipTier": "ULTIMATE", "isUnlimited": true, "remainingHours": 0.0, "totalHours": 0.0, "storageAddon": null}));
+        assert_eq!((unlimited.hours, unlimited.storage, unlimited.tier_name().as_str()), (None, None, "Ultimate"));
+        assert_eq!(plan(&json!({"subscription": {"membershipTier": ""}})), None);
+    }
+
+    fn plan_of(subscription: Value) -> Plan {
+        plan(&json!({ "subscription": subscription })).expect("a tier")
+    }
 
     #[test]
     fn library_entries_keep_genres_search_text_and_hdr() {

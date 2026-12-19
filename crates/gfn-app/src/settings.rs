@@ -75,6 +75,24 @@ fn fits(limit: DecoderLimit, width: u64, height: u64, fps: u64) -> bool {
     fps <= limit.fps || (width <= 1920 && height <= 1088 && width * height * fps <= limit.width * limit.height * limit.fps)
 }
 
+/// A picture size and frame rate the account's membership includes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlanSize {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+}
+
+/// The most frames per second the plan gives `resolution`: the best of its sizes that cover it.
+/// `None` when the plan doesn't include it; with no sizes known, no limit.
+fn plan_fps(sizes: &[PlanSize], resolution: &str) -> Option<u32> {
+    if sizes.is_empty() {
+        return Some(u32::MAX);
+    }
+    let (width, height) = resolution.split_once('x').and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))?;
+    sizes.iter().filter(|s| s.width >= width && s.height >= height).map(|s| s.fps).max()
+}
+
 fn decoder_config() -> Option<&'static Value> {
     static CONFIG: OnceLock<Option<Value>> = OnceLock::new();
     CONFIG
@@ -128,6 +146,9 @@ pub struct StreamSettings {
     pub vibration: bool,
     /// Of the interface and, where they offer it, the games.
     pub language: Language,
+    /// What the signed-in account's membership includes; empty until the service says, and then
+    /// no limit. Not saved: it belongs to the account, not to the TV.
+    pub plan: Vec<PlanSize>,
 }
 
 impl Default for StreamSettings {
@@ -152,6 +173,7 @@ impl Default for StreamSettings {
             tv_game_mode: true,
             vibration: true,
             language: Language::of_tv(),
+            plan: Vec::new(),
         }
     }
 }
@@ -196,9 +218,19 @@ impl StreamSettings {
         settings
     }
 
-    /// The [`FRAME_RATES`] this TV's decoder takes with the chosen codec and resolution.
+    /// The [`RESOLUTIONS`] the account's membership includes.
+    pub fn resolutions(&self) -> Vec<&'static str> {
+        let included: Vec<&str> = RESOLUTIONS.iter().map(|(v, _)| *v).filter(|r| plan_fps(&self.plan, r).is_some()).collect();
+        if included.is_empty() { vec![RESOLUTIONS[0].0] } else { included }
+    }
+
+    /// The [`FRAME_RATES`] this TV's decoder takes with the chosen codec and resolution, up to what
+    /// the account's membership includes there.
     pub fn frame_rates(&self) -> Vec<u32> {
-        frame_rates_in(decoder_config(), &self.codec, &self.resolution)
+        let rates = frame_rates_in(decoder_config(), &self.codec, &self.resolution);
+        let most = plan_fps(&self.plan, &self.resolution).unwrap_or(0);
+        let included: Vec<u32> = rates.iter().copied().filter(|&fps| fps <= most).collect();
+        if included.is_empty() { rates[..1].to_vec() } else { included }
     }
 
     /// The [`BITRATES`] up to the most this TV's decoder takes with the chosen codec.
@@ -206,12 +238,20 @@ impl StreamSettings {
         bitrates_in(decoder_config(), &self.codec)
     }
 
-    /// Lowers the frame rate and bitrate to the most the decoder takes, after a change of size or
-    /// codec.
+    /// Lowers the resolution to the biggest the membership includes, and the frame rate and
+    /// bitrate to the most the decoder and the membership take, after a change of size, codec or
+    /// account.
     pub fn fit_to_decoder(&mut self) {
         let lower = |choices: Vec<u32>, current: u32| {
             if choices.contains(&current) { current } else { choices.iter().copied().filter(|&c| c <= current).max().unwrap_or(choices[0]) }
         };
+        let sizes = self.resolutions();
+        if !sizes.contains(&self.resolution.as_str()) {
+            let pixels = |r: &str| r.split_once('x').and_then(|(w, h)| Some(w.parse::<u64>().ok()? * h.parse::<u64>().ok()?)).unwrap_or(0);
+            let wanted = pixels(&self.resolution);
+            let fitted = sizes.iter().copied().filter(|r| pixels(r) <= wanted).max_by_key(|r| pixels(r)).unwrap_or(sizes[0]);
+            self.resolution = fitted.to_owned();
+        }
         self.fps = lower(self.frame_rates(), self.fps);
         self.max_bitrate_mbps = lower(self.bitrates(), self.max_bitrate_mbps);
     }
@@ -308,6 +348,7 @@ mod tests {
             tv_game_mode: false,
             vibration: false,
             language: Language::Spanish,
+            plan: Vec::new(),
         };
         chosen.save(&path).unwrap();
         assert_eq!(StreamSettings::load(&path), chosen);
@@ -346,6 +387,25 @@ mod tests {
         // Nothing listed, nothing ruled out.
         assert_eq!(rates("av1", "3840x2160"), FRAME_RATES);
         assert_eq!(frame_rates_in(None, "h265", "3840x2160"), FRAME_RATES);
+    }
+
+    #[test]
+    fn the_membership_limits_sizes_and_frame_rates() {
+        let size = |width, height, fps| PlanSize { width, height, fps };
+        let performance = [size(2560, 1440, 60), size(1920, 1080, 60), size(1280, 720, 60)];
+        assert_eq!(plan_fps(&performance, "1920x1080"), Some(60));
+        assert_eq!(plan_fps(&performance, "3840x2160"), None);
+        assert_eq!(plan_fps(&[], "3840x2160"), Some(u32::MAX));
+        let ultimate = [size(3840, 2160, 60), size(1920, 1080, 120)];
+        assert_eq!(plan_fps(&ultimate, "1920x1080"), Some(120));
+        assert_eq!(plan_fps(&ultimate, "2560x1440"), Some(60));
+
+        let mut settings = StreamSettings { resolution: "3840x2160".into(), fps: 120, plan: performance.to_vec(), ..StreamSettings::default() };
+        assert_eq!(settings.resolutions(), ["1280x720", "1920x1080", "2560x1440"]);
+        settings.fit_to_decoder();
+        assert_eq!((settings.resolution.as_str(), settings.fps), ("2560x1440", 60));
+        settings.resolution = "1920x1080".into();
+        assert_eq!(settings.frame_rates(), [30, 60]);
     }
 
     #[test]

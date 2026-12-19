@@ -205,6 +205,8 @@ pub struct App {
     sign_in_cancel: Option<Sender<()>>,
     /// Where the signed-in provider can stream from; empty until the core lists them.
     regions: Vec<Region>,
+    /// The signed-in account's membership, once the service says.
+    plan: Option<account::Plan>,
     /// The language the library was loaded in.
     library_language: Language,
     runtime: MediaRuntime,
@@ -217,6 +219,9 @@ pub struct App {
     stream_settings: StreamSettings,
     settings_path: PathBuf,
     settings_focus: usize,
+    /// The Settings section shown, and whether its bar has the focus rather than a row.
+    settings_tab: SettingsTab,
+    settings_on_tabs: bool,
     /// The conflict question the session thread is waiting on.
     takeover: Option<Sender<Takeover>>,
     /// The provider choice the account thread is waiting on, before sign-in.
@@ -281,6 +286,7 @@ impl App {
             commands: None,
             sign_in_cancel: None,
             regions: Vec::new(),
+            plan: None,
             library_language: lang::current(),
             runtime,
             updates,
@@ -292,6 +298,8 @@ impl App {
             stream_settings,
             settings_path,
             settings_focus: 0,
+            settings_tab: SettingsTab::Picture,
+            settings_on_tabs: true,
             takeover: None,
             provider_prompt: None,
             stats_visible: false,
@@ -390,7 +398,17 @@ impl App {
             "controllers" => self.open_controllers(),
             "settings" => {
                 self.provider = "Digevo".into();
+                self.plan = Some(preview_plan());
                 self.screen = Screen::Settings;
+                self.settings_on_tabs = false;
+                self.settings_focus = 1;
+            }
+            "account" => {
+                self.provider = "Digevo".into();
+                self.user = "Player One".into();
+                self.plan = Some(preview_plan());
+                self.screen = Screen::Settings;
+                self.settings_tab = SettingsTab::Account;
             }
             "accounts" => {
                 self.preview_library(false);
@@ -428,7 +446,7 @@ impl App {
             }
             other => {
                 return Err(format!(
-                    "--preview {other}: one of signin, provider, accounts, queue, launching, conflict, menu, stats, keyboard, error, library-failed, controllers, settings, library, genres, detail, viewer, update, notes, installing, manual-update, failed-update"
+                    "--preview {other}: one of signin, provider, accounts, queue, launching, conflict, menu, stats, keyboard, error, library-failed, controllers, settings, account, library, genres, detail, viewer, update, notes, installing, manual-update, failed-update"
                 ));
             }
         }
@@ -536,6 +554,9 @@ impl App {
                 self.sign_in_cancel = None;
                 // Each provider has its own.
                 self.regions.clear();
+                // Each account has its own; until it is known, Settings offer what the user chose.
+                self.plan = None;
+                self.stream_settings = self.load_settings();
                 self.library_language = lang::current();
                 self.screen = Screen::Starting(tr!("Loading your library", "Cargando tu biblioteca").into());
             }
@@ -555,6 +576,17 @@ impl App {
                 self.show_library_failure();
             }
             account::Progress::Regions(regions) => self.regions = regions,
+            account::Progress::Plan(plan) => {
+                // From what the user chose, not from what another account's plan lowered it to.
+                let mut settings = self.load_settings();
+                settings.plan = plan.as_ref().map(|p| p.sizes.clone()).unwrap_or_default();
+                settings.fit_to_decoder();
+                if settings.resolution != self.stream_settings.resolution || settings.fps != self.stream_settings.fps {
+                    println!("settings: {} at {} fps for this membership", settings.resolution, settings.fps);
+                }
+                self.stream_settings = settings;
+                self.plan = plan;
+            }
             account::Progress::Notice(message) => self.menu = Some(notice_menu(tr!("Accounts", "Cuentas"), message)),
             account::Progress::Genres(names) => self.library.set_genre_names(names),
             account::Progress::Failed(message) => {
@@ -1052,9 +1084,10 @@ impl App {
             self.library_hover();
         }
         if matches!(self.screen, Screen::Settings) {
-            let hit = (0..SettingRow::ALL.len()).find(|&i| settings_row_rect(i).contains(x, y));
-            if let Some(index) = hit.filter(|&i| i != self.settings_focus) {
+            let hit = (0..self.settings_rows().len()).find(|&i| settings_row_rect(i).contains(x, y));
+            if let Some(index) = hit.filter(|&i| i != self.settings_focus || self.settings_on_tabs) {
                 self.settings_focus = index;
+                self.settings_on_tabs = false;
                 self.dirty = true;
             }
         }
@@ -1090,8 +1123,15 @@ impl App {
             return;
         }
         if matches!(self.screen, Screen::Settings) {
-            if let Some(index) = (0..SettingRow::ALL.len()).find(|&i| settings_row_rect(i).contains(x, y)) {
+            if let Some(index) = (0..SettingsTab::ALL.len()).find(|&i| settings_tab_rect(i).contains(x, y)) {
+                self.settings_tab = SettingsTab::ALL[index];
+                self.settings_on_tabs = true;
+                self.settings_focus = 0;
+                return;
+            }
+            if let Some(index) = (0..self.settings_rows().len()).find(|&i| settings_row_rect(i).contains(x, y)) {
                 self.settings_focus = index;
+                self.settings_on_tabs = false;
                 let (left, right) = settings_arrow_rects(index);
                 self.settings_nav(if left.contains(x, y) {
                     Nav::Left
@@ -1590,20 +1630,6 @@ enum SettingRow {
 }
 
 impl SettingRow {
-    const ALL: [Self; 11] = [
-        Self::Language,
-        Self::Resolution,
-        Self::FrameRate,
-        Self::Bitrate,
-        Self::Codec,
-        Self::Hdr,
-        Self::Player,
-        Self::Region,
-        Self::Launcher,
-        Self::TvGameMode,
-        Self::Vibration,
-    ];
-
     fn label(self) -> &'static str {
         match self {
             // In both, for someone who landed in the one they cannot read.
@@ -1638,28 +1664,151 @@ impl SettingRow {
     }
 }
 
-const SETTINGS_TOP: f32 = 180.0;
-const SETTINGS_W: f32 = 1100.0;
-/// From the centre of a value to its arrows; region names need the room.
-const SETTINGS_ARROW: f32 = 220.0;
+/// The sections of Settings, picked in the bar at the top.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettingsTab {
+    Picture,
+    Play,
+    General,
+    Account,
+}
 
-fn settings_row_rect(index: usize) -> Rect {
-    Rect::new(MARGIN, SETTINGS_TOP + index as f32 * 62.0, SETTINGS_W, 54.0)
+impl SettingsTab {
+    const ALL: [Self; 4] = [Self::Picture, Self::Play, Self::General, Self::Account];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Picture => tr!("Picture", "Imagen"),
+            Self::Play => tr!("Play", "Juego"),
+            Self::General => "General",
+            Self::Account => tr!("My account", "Mi cuenta"),
+        }
+    }
+
+    fn rows(self) -> &'static [SettingRow] {
+        match self {
+            Self::Picture => &[SettingRow::Resolution, SettingRow::FrameRate, SettingRow::Bitrate, SettingRow::Codec, SettingRow::Hdr, SettingRow::Player],
+            Self::Play => &[SettingRow::Region, SettingRow::Launcher, SettingRow::TvGameMode, SettingRow::Vibration],
+            Self::General => &[SettingRow::Language],
+            Self::Account => &[],
+        }
+    }
+}
+
+const TABS_Y: f32 = 178.0;
+const TAB_W: f32 = 300.0;
+const TAB_H: f32 = 70.0;
+/// Room for the help below even the longest section.
+const SETTINGS_TOP: f32 = 306.0;
+const SETTINGS_STEP: f32 = 86.0;
+const SETTINGS_ROW_H: f32 = 74.0;
+const SETTINGS_W: f32 = CANVAS_W - 2.0 * MARGIN;
+/// From the centre of a value to its arrows; region names need the room.
+const SETTINGS_ARROW: f32 = 230.0;
+
+fn settings_tab_rect(index: usize) -> Rect {
+    let all = SettingsTab::ALL.len() as f32;
+    let x = (CANVAS_W - all * TAB_W) / 2.0 + index as f32 * TAB_W;
+    Rect::new(x, TABS_Y, TAB_W, TAB_H)
+}
+
+/// The row in slot `slot` of the section shown.
+fn settings_row_rect(slot: usize) -> Rect {
+    Rect::new(MARGIN, SETTINGS_TOP + slot as f32 * SETTINGS_STEP, SETTINGS_W, SETTINGS_ROW_H)
 }
 
 fn settings_value_x(row: Rect) -> f32 {
-    row.x + row.w - 270.0
+    row.x + row.w - 330.0
 }
 
 /// Click targets for the ‹ and › drawn either side of the value, wider than the glyphs.
-fn settings_arrow_rects(index: usize) -> (Rect, Rect) {
-    let row = settings_row_rect(index);
+fn settings_arrow_rects(slot: usize) -> (Rect, Rect) {
+    let row = settings_row_rect(slot);
     let value_x = settings_value_x(row);
     let target = |centre: f32| Rect::new(centre - 50.0, row.y, 100.0, row.h);
     (target(value_x - SETTINGS_ARROW), target(value_x + SETTINGS_ARROW))
 }
 
+/// A membership for previews and screenshots.
+fn preview_plan() -> account::Plan {
+    let size = |width, height, fps| settings::PlanSize { width, height, fps };
+    account::Plan {
+        tier: "ULTIMATE".into(),
+        unlimited: false,
+        hours: Some((86.5, 100.0)),
+        period_ends: Some("2027-01-12".into()),
+        sizes: vec![size(3840, 2160, 60), size(2560, 1440, 120), size(1920, 1080, 120), size(1280, 720, 120)],
+        storage: None,
+    }
+}
+
+/// The best the plan gives at each size people know, leaving out a size that gives no more frames
+/// than a bigger one: "4K at 60 fps · 1080p at 120 fps".
+fn best_pictures(sizes: &[settings::PlanSize]) -> String {
+    let mut best = Vec::new();
+    let mut most = 0;
+    for (resolution, label) in settings::RESOLUTIONS.iter().rev() {
+        let Some((width, height)) = resolution.split_once('x').and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))) else { continue };
+        let fps = sizes.iter().filter(|s| s.width >= width && s.height >= height).map(|s| s.fps).max().unwrap_or(0);
+        if fps > most {
+            best.push(trf!("{label} at {fps} fps", "{label} a {fps} fps"));
+            most = fps;
+        }
+    }
+    best.join("  ·  ")
+}
+
 impl App {
+    /// Each account keeps its own settings; before signing in, the TV's.
+    fn account_settings_path(&self) -> PathBuf {
+        let id: String = self.scope["userId"].as_str().unwrap_or("").chars().filter(char::is_ascii_alphanumeric).collect();
+        if id.is_empty() { self.settings_path.clone() } else { self.settings_path.with_file_name(format!("stream-settings-{id}.json")) }
+    }
+
+    /// The signed-in account's settings as the user chose them, in the TV's language. An account
+    /// seen for the first time starts from the TV's.
+    fn load_settings(&self) -> StreamSettings {
+        let own = self.account_settings_path();
+        let mut settings = StreamSettings::load(if own.exists() { &own } else { &self.settings_path });
+        settings.language = self.stream_settings.language;
+        settings
+    }
+
+    /// My account: what the membership is, its time and what it includes, as label and value.
+    fn account_lines(&self) -> Vec<(&'static str, String)> {
+        let mut lines = Vec::new();
+        if !self.user.is_empty() {
+            lines.push((tr!("Account", "Cuenta"), self.user.clone()));
+        }
+        if !self.provider.is_empty() {
+            lines.push((tr!("Signed in through", "Sesión iniciada con"), self.provider.clone()));
+        }
+        let Some(plan) = &self.plan else {
+            lines.push((tr!("Membership", "Membresía"), tr!("Not known yet", "Aún no se conoce").to_owned()));
+            return lines;
+        };
+        lines.push((tr!("Membership", "Membresía"), plan.tier_name()));
+        match (plan.unlimited, plan.hours) {
+            (true, _) => lines.push((tr!("Play time", "Tiempo de juego"), tr!("Unlimited", "Ilimitado").to_owned())),
+            (false, Some((left, total))) => lines.push((
+                tr!("Play time left", "Tiempo de juego restante"),
+                trf!("{left:.0} of {total:.0} hours", "{left:.0} de {total:.0} horas"),
+            )),
+            (false, None) => {}
+        }
+        if let Some(ends) = &plan.period_ends {
+            lines.push((tr!("This period ends", "Este periodo termina"), ends.clone()));
+        }
+        let best = best_pictures(&plan.sizes);
+        if !best.is_empty() {
+            lines.push((tr!("Best picture", "Mejor imagen"), best));
+        }
+        if let Some((used, size)) = plan.storage {
+            lines.push((tr!("Game storage", "Almacenamiento de juegos"), trf!("{used:.0} of {size:.0} GB used", "{used:.0} de {size:.0} GB usados")));
+        }
+        lines
+    }
+
     /// Whether games may vibrate the controller.
     pub fn vibration(&self) -> bool {
         self.stream_settings.vibration
@@ -1702,6 +1851,7 @@ impl App {
             if wrap && stepped == current { choices[0] } else { stepped }
         }
         let provider = self.provider_id();
+        let before = self.stream_settings.clone();
         let s = &mut self.stream_settings;
         match row {
             SettingRow::Language => {
@@ -1709,7 +1859,7 @@ impl App {
                 lang::set(s.language);
             }
             SettingRow::Resolution => {
-                let values: Vec<&str> = settings::RESOLUTIONS.iter().map(|(v, _)| *v).collect();
+                let values = s.resolutions();
                 s.resolution = next(&values, s.resolution.as_str(), forward, wrap).to_owned();
             }
             SettingRow::FrameRate => s.fps = next(&s.frame_rates(), s.fps, forward, wrap),
@@ -1748,32 +1898,84 @@ impl App {
             SettingRow::Vibration => s.vibration = next(&[false, true], s.vibration, forward, wrap),
         }
         self.stream_settings.fit_to_decoder();
-        if let Err(error) = self.stream_settings.save(&self.settings_path) {
+        // At either end of its choices nothing changed, and nothing is saved.
+        if self.stream_settings == before {
+            return;
+        }
+        // What a membership lowered stays as the user chose it, for an account that includes it:
+        // only the row changed here is saved as shown.
+        let mut saved = self.stream_settings.clone();
+        let chosen = self.load_settings();
+        if !matches!(row, SettingRow::Resolution | SettingRow::FrameRate) {
+            saved.resolution = chosen.resolution;
+            saved.fps = chosen.fps;
+        }
+        if let Err(error) = saved.save(&self.account_settings_path()) {
             eprintln!("saving settings: {error}");
         }
-    }
-
-    fn settings_nav(&mut self, nav: Nav) {
-        let row = SettingRow::ALL[self.settings_focus.min(SettingRow::ALL.len() - 1)];
-        match nav {
-            Nav::Up => self.settings_focus = self.settings_focus.saturating_sub(1),
-            Nav::Down => self.settings_focus = (self.settings_focus + 1).min(SettingRow::ALL.len() - 1),
-            Nav::Left => self.change_setting(row, false, false),
-            Nav::Right => self.change_setting(row, true, false),
-            Nav::Select => self.change_setting(row, true, true),
-            Nav::Back => {
-                self.screen = Screen::Library;
-                // Descriptions and genres come from the service in the language asked for.
-                if self.commands.is_some() && self.library_language != lang::current() {
-                    self.act(Action::RetryLibrary);
-                }
+        // The language is the TV's, for every account and before signing in.
+        if row == SettingRow::Language {
+            let mut shared = StreamSettings::load(&self.settings_path);
+            shared.language = self.stream_settings.language;
+            if let Err(error) = shared.save(&self.settings_path) {
+                eprintln!("saving settings: {error}");
             }
         }
     }
 
+    /// The rows of the section shown.
+    fn settings_rows(&self) -> &'static [SettingRow] {
+        self.settings_tab.rows()
+    }
+
+    fn settings_nav(&mut self, nav: Nav) {
+        let rows = self.settings_rows();
+        if nav == Nav::Back {
+            self.screen = Screen::Library;
+            // Descriptions and genres come from the service in the language asked for.
+            if self.commands.is_some() && self.library_language != lang::current() {
+                self.act(Action::RetryLibrary);
+            }
+            return;
+        }
+        if self.settings_on_tabs {
+            let tabs = SettingsTab::ALL;
+            match nav {
+                Nav::Left | Nav::Right => {
+                    self.settings_tab = settings::step(&tabs, self.settings_tab, nav == Nav::Right);
+                    self.settings_focus = 0;
+                }
+                Nav::Down | Nav::Select if !rows.is_empty() => {
+                    self.settings_on_tabs = false;
+                    self.settings_focus = 0;
+                }
+                _ => {}
+            }
+            return;
+        }
+        let focus = self.settings_focus.min(rows.len().saturating_sub(1));
+        let Some(&row) = rows.get(focus) else {
+            self.settings_on_tabs = true;
+            return;
+        };
+        match nav {
+            Nav::Up if focus == 0 => self.settings_on_tabs = true,
+            Nav::Up => self.settings_focus = focus - 1,
+            Nav::Down => self.settings_focus = (focus + 1).min(rows.len() - 1),
+            Nav::Left => self.change_setting(row, false, false),
+            Nav::Right => self.change_setting(row, true, false),
+            Nav::Select => self.change_setting(row, true, true),
+            Nav::Back => {}
+        }
+    }
+
     fn draw_settings(&mut self, window: &mut Window) {
-        let focus = self.settings_focus.min(SettingRow::ALL.len() - 1);
-        let values: Vec<String> = SettingRow::ALL.iter().map(|&row| self.setting_value(row)).collect();
+        let tab = self.settings_tab;
+        let rows = tab.rows();
+        let on_tabs = self.settings_on_tabs || rows.is_empty();
+        let focus = self.settings_focus.min(rows.len().saturating_sub(1));
+        let values: Vec<String> = rows.iter().map(|&row| self.setting_value(row)).collect();
+        let account = if tab == SettingsTab::Account { self.account_lines() } else { Vec::new() };
         // Which sign-in provider the session uses (a service name such as "NVIDIA" or "Digevo"),
         // so the user can confirm on the TV they are on their alliance partner. No account data.
         // Kept out of the launch scope, which the core matches by exact equality.
@@ -1783,26 +1985,68 @@ impl App {
         if !provider.is_empty() {
             p.text(window, &trf!("Signed in through {provider}", "Sesión iniciada con {provider}"), CANVAS_W - MARGIN, 72.0, 28.0, DIM, false, Align::Right);
         }
-        footer(p, window, tr!("Left/Right  Change     Back  Done", "Izq./Der.  Cambiar     Atrás  Listo"));
-        for (index, (row, value)) in SettingRow::ALL.iter().zip(&values).enumerate() {
-            let rect = settings_row_rect(index);
-            let focused = index == focus;
-            if focused {
-                p.halo(window, rect, 14.0, 4.0, ACCENT);
+        let hint = if on_tabs {
+            tr!("Left/Right  Section     Down  Choose     Back  Done", "Izq./Der.  Sección     Abajo  Elegir     Atrás  Listo")
+        } else {
+            tr!("Left/Right  Change     Up  Sections     Back  Done", "Izq./Der.  Cambiar     Arriba  Secciones     Atrás  Listo")
+        };
+        footer(p, window, hint);
+
+        // The section bar: one pill, the chosen section lit; green while the bar has the focus.
+        let all = Rect::new(settings_tab_rect(0).x - 8.0, TABS_Y - 8.0, TAB_W * SettingsTab::ALL.len() as f32 + 16.0, TAB_H + 16.0);
+        p.round_rect(window, all, (TAB_H + 16.0) / 2.0, PANEL);
+        for (index, each) in SettingsTab::ALL.iter().enumerate() {
+            let rect = settings_tab_rect(index);
+            let chosen = *each == tab;
+            if chosen {
+                p.round_rect(window, rect, TAB_H / 2.0, if on_tabs { ACCENT } else { BUTTON });
             }
-            p.round_rect(window, rect, 14.0, if focused { BUTTON } else { PANEL });
-            p.text(window, row.label(), rect.x + 32.0, rect.y + 12.0, 30.0, TEXT, true, Align::Left);
+            let color = match (chosen, on_tabs) {
+                (true, true) => ON_ACCENT,
+                (true, false) => TEXT,
+                _ => DIM,
+            };
+            p.text(window, each.label(), rect.x + rect.w / 2.0, rect.y + 17.0, 30.0, color, true, Align::Center);
+        }
+
+        let mut below = SETTINGS_TOP;
+        for (slot, (row, value)) in rows.iter().zip(&values).enumerate() {
+            let rect = settings_row_rect(slot);
+            let focused = !on_tabs && slot == focus;
+            if focused {
+                p.halo(window, rect, 16.0, 4.0, ACCENT);
+            }
+            p.round_rect(window, rect, 16.0, if focused { BUTTON } else { PANEL });
+            p.text(window, row.label(), rect.x + 40.0, rect.y + 19.0, 32.0, TEXT, true, Align::Left);
             let value_x = settings_value_x(rect);
             if focused {
-                p.text(window, "‹", value_x - SETTINGS_ARROW, rect.y + 8.0, 34.0, ACCENT, true, Align::Center);
-                p.text(window, "›", value_x + SETTINGS_ARROW, rect.y + 8.0, 34.0, ACCENT, true, Align::Center);
+                p.text(window, "‹", value_x - SETTINGS_ARROW, rect.y + 14.0, 36.0, ACCENT, true, Align::Center);
+                p.text(window, "›", value_x + SETTINGS_ARROW, rect.y + 14.0, 36.0, ACCENT, true, Align::Center);
             }
-            let value = p.fit(value, 30.0, true, 2.0 * SETTINGS_ARROW - 60.0);
-            p.text(window, &value, value_x, rect.y + 12.0, 30.0, if focused { TEXT } else { DIM }, true, Align::Center);
+            let value = p.fit(value, 32.0, true, 2.0 * SETTINGS_ARROW - 60.0);
+            p.text(window, &value, value_x, rect.y + 19.0, 32.0, if focused { TEXT } else { DIM }, true, Align::Center);
+            below = rect.y + rect.h;
         }
-        let help_y = settings_row_rect(SettingRow::ALL.len()).y + 20.0;
-        let used = p.paragraph(window, SettingRow::ALL[focus].help(), Rect::new(MARGIN, help_y, SETTINGS_W, 200.0), 28.0, DIM, Align::Left);
-        p.text(window, tr!("Changes apply to the next game you start.", "Los cambios se aplican al próximo juego que inicies."), MARGIN, help_y + used + 30.0, 28.0, TEXT, false, Align::Left);
+        for (slot, (label, value)) in account.iter().enumerate() {
+            let rect = settings_row_rect(slot);
+            p.round_rect(window, rect, 16.0, PANEL);
+            p.text(window, label, rect.x + 40.0, rect.y + 19.0, 32.0, DIM, false, Align::Left);
+            let color = if *label == tr!("Membership", "Membresía") { ACCENT } else { TEXT };
+            let value = p.fit(value, 32.0, true, rect.w * 0.6);
+            p.text(window, &value, rect.x + rect.w - 40.0, rect.y + 19.0, 32.0, color, true, Align::Right);
+            below = rect.y + rect.h;
+        }
+
+        let help_y = below + 36.0;
+        if tab == SettingsTab::Account {
+            p.paragraph(window, tr!("Settings only offer the picture sizes and frame rates your membership includes.", "Ajustes solo ofrece los tamaños de imagen y cuadros por segundo que incluye tu membresía."), Rect::new(MARGIN, help_y, SETTINGS_W, 120.0), 28.0, DIM, Align::Left);
+        } else if !on_tabs {
+            let row = rows[focus];
+            let used = p.paragraph(window, row.help(), Rect::new(MARGIN, help_y, SETTINGS_W, 160.0), 28.0, DIM, Align::Left);
+            if row != SettingRow::Language {
+                p.text(window, tr!("Changes apply to the next game you start.", "Los cambios se aplican al próximo juego que inicies."), MARGIN, help_y + used + 24.0, 28.0, TEXT, false, Align::Left);
+            }
+        }
         let version = update::version_text();
         p.text(window, &version, MARGIN, 1020.0, 26.0, DIM, false, Align::Left);
         if let Some(newest) = self.releases.first() {
