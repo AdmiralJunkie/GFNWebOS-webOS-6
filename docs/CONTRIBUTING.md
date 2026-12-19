@@ -15,7 +15,10 @@ Open an [issue](https://github.com/Maurxp/GFNwebOS/issues) and say:
 - what you did, what you expected and what happened;
 - for a picture or lag problem: the game, Wi-Fi or Ethernet, and a photo of the stats overlay (Red key).
 
-The app's log is `/tmp/io.github.gfnwebos.log` on the TV. Look through it before posting: leave out
+The app's log is `/tmp/io.github.gfnwebos.log` on the TV. It points to
+`/media/developer/io.github.gfnwebos-data/logs/run-0.log`, which outlives a restart of the TV: the
+same folder keeps the last three runs (`run-1.log` is the one before), up to 3 MB each, and the
+stream's ping, losses and display lag every 10 seconds. Look through it before posting: leave out
 your e-mail address and anything else that is yours.
 
 Found a security problem? Follow [SECURITY.md](SECURITY.md) instead.

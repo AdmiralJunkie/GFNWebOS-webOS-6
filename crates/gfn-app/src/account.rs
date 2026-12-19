@@ -400,6 +400,8 @@ fn forward_events(events: Receiver<CoreEvent>, art: Sender<art::Message>) {
 fn core_log(data_dir: &Path, echo: bool) -> Result<Box<dyn FnMut(&str) + Send>, String> {
     use std::io::Write;
     let path = data_dir.join("core.log");
+    // The run before keeps its diagnostics beside the app's own log of it ([`crate::applog`]).
+    let _ = std::fs::rename(&path, data_dir.join("core.previous.log"));
     let mut file = std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     println!("core diagnostics: {}", path.display());
     Ok(Box::new(move |line| {

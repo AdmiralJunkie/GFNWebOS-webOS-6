@@ -19,6 +19,7 @@
 //! report back through [`Update`]s.
 
 mod account;
+mod applog;
 mod art;
 mod bluetooth;
 mod crash;
@@ -168,8 +169,10 @@ fn writable(dir: &std::path::Path) -> bool {
     ok
 }
 
-/// A launched TV app's stdout and stderr go nowhere readable; the jail's `/tmp` is the host's.
-fn redirect_output_on_tv() {
+/// A launched TV app's stdout and stderr go nowhere readable. They go to the app's log on the
+/// TV's storage ([`applog`]), with `/tmp/<app id>.log` (the jail's `/tmp` is the host's) pointing
+/// to it; if the storage takes no file, to `/tmp` alone, as before.
+fn redirect_output_on_tv(args: &[String]) {
     if !TV {
         return;
     }
@@ -177,10 +180,27 @@ fn redirect_output_on_tv() {
     unsafe extern "C" {
         fn dup2(old: i32, new: i32) -> i32;
     }
-    if let Ok(log) = std::fs::File::create(format!("/tmp/{}.log", app_id())) {
+    fn redirect(log: &std::fs::File) {
         unsafe {
             dup2(log.as_raw_fd(), 1);
             dup2(log.as_raw_fd(), 2);
+        }
+    }
+    let tmp = PathBuf::from(format!("/tmp/{}.log", app_id()));
+    let data_dir = flag(args, "--data-dir").map(PathBuf::from).or_else(|| default_data_dir().ok());
+    let logs = data_dir.map(|dir| applog::dir(&dir));
+    match logs.as_deref().and_then(applog::start) {
+        Some(log) => {
+            redirect(&log);
+            let logs = logs.unwrap_or_default();
+            let _ = std::fs::remove_file(&tmp);
+            let _ = std::os::unix::fs::symlink(logs.join("run-0.log"), &tmp);
+            applog::watch(logs, redirect);
+        }
+        None => {
+            if let Ok(log) = std::fs::File::create(&tmp) {
+                redirect(&log);
+            }
         }
     }
     // native/starfish.c's pipeline, callback and video-plane diagnostics, into the same log.
@@ -193,9 +213,9 @@ fn main() {
         // SAFETY: no other thread exists yet.
         unsafe { std::env::set_var("SDL_WEBOS_ACCESS_POLICY_KEYS_BACK", "true") };
     }
-    redirect_output_on_tv();
-    crash::install();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    redirect_output_on_tv(&args);
+    crash::install();
     if let Err(error) = run(&args) {
         eprintln!("gfn-app: {error}");
         std::process::exit(1);
