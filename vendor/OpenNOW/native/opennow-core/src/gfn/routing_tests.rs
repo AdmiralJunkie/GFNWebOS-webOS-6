@@ -452,6 +452,26 @@ fn provider_regions_only_include_named_authenticated_zones() {
     );
 }
 
+#[test]
+fn skipped_regions_say_why() {
+    let payload = json!({"metaData":[
+        {"key":"gfn-regions","value":"North, West, Plain, Gone"},
+        {"key":"local-region","value":"North"},
+        {"key":"North","value":"https://north.partner.example"},
+        {"key":"West","value":"https://west.partner.example"},
+        {"key":"Plain","value":"http://plain.partner.example/v2"}
+    ]});
+    assert_eq!(
+        json!(skipped_region_entries(&payload)),
+        json!([
+            {"name":"Plain","reason":"untrusted address","host":"plain.partner.example"},
+            {"name":"Gone","reason":"no address"}
+        ])
+    );
+    assert_eq!(metadata_value(&payload, "local-region"), Some("North"));
+    assert_eq!(metadata_value(&payload, "absent"), None);
+}
+
 fn expire_discovery(service: &GfnService) {
     let mut state = service.state.lock().unwrap();
     state.providers_expires = None;

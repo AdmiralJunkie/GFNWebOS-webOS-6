@@ -1058,7 +1058,7 @@ impl App {
             catalog_app_id: game.app_id.clone(),
             title: game.title.clone(),
             scope: self.scope.clone(),
-            region: self.provider_id().map(|idp| (idp.clone(), self.stream_settings.region(&idp).to_owned())),
+            region: self.provider_id().map(|idp| (idp.clone(), launch_region(self.stream_settings.region(&idp), &self.regions))),
             settings,
         };
         println!("launching {} ({} variant {})", game.title, variant.store, variant.id);
@@ -1159,7 +1159,9 @@ impl App {
             if let Some(index) = (0..self.settings_rows().len()).find(|&i| settings_row_rect(i).contains(x, y)) {
                 self.settings_focus = index;
                 self.settings_on_tabs = false;
-                let (left, right) = settings_arrow_rects(index);
+                let row = self.settings_rows()[index];
+                let width = self.painter.text_width(&self.setting_value(row), 32.0, true);
+                let (left, right) = settings_arrow_rects(settings_row_rect(index), width);
                 self.settings_nav(if left.contains(x, y) {
                     Nav::Left
                 } else if right.contains(x, y) {
@@ -1693,7 +1695,7 @@ impl SettingRow {
             Self::Codec => tr!("H.265 gives a sharper picture at the same bitrate; AV1 sharper still, where the TV decodes it. H.264 may respond a few milliseconds faster. If a stream does not start, choose another.", "H.265 se ve más nítido con el mismo bitrate; AV1 todavía más, si la TV lo admite. H.264 puede responder unos milisegundos antes. Si un juego no inicia, prueba con otro."),
             Self::Hdr => tr!("Streams HDR10 when the game and your membership support it, and needs H.265 (turning it on selects it). Experimental on this TV.", "Transmite en HDR10 cuando el juego y tu membresía lo admiten. Necesita H.265 (al activarlo se elige solo). Experimental en esta TV."),
             Self::Player => tr!("Starfish is the TV's media player. NDL feeds the decoder directly and may respond faster, but plays only H.264 without HDR (choosing it selects H.264). Experimental.", "Starfish es el reproductor de la TV. NDL usa el decodificador directamente y puede responder más rápido, pero solo admite H.264 sin HDR (al elegirlo se selecciona H.264). Experimental."),
-            Self::Region => tr!("The data centre to play from, kept for each provider. Automatic lets the service choose; a nearer one responds faster.", "El centro de datos desde donde juegas, guardado por proveedor. En Automático elige el servicio; uno más cercano responde más rápido."),
+            Self::Region => tr!("The data centre to play from, kept for each provider. Automatic lets the service choose. Each region shows its ping from this TV.", "El centro de datos desde donde juegas, guardado por proveedor. En Automática elige el servicio. Cada región muestra su ping desde esta TV."),
             Self::Launcher => tr!("Big Picture can be used with a controller. Desktop is the normal Steam window, for a mouse and keyboard.", "Big Picture se maneja con un control. Escritorio es la ventana normal de Steam, para ratón y teclado."),
             Self::Vibration => tr!("Lets games vibrate your controller. Works with controllers plugged in by USB cable.", "Deja que los juegos hagan vibrar tu mando. Funciona con mandos conectados por cable USB."),
             Self::TvGameMode => tr!("Less delay: the TV skips its picture processing while you play, in SDR and HDR. Your picture modes come back when the game ends.", "Menos retardo: la TV se salta su procesado de imagen mientras juegas, en SDR y en HDR. Tus modos de imagen vuelven al terminar el juego."),
@@ -1742,6 +1744,8 @@ const SETTINGS_ROW_H: f32 = 74.0;
 const SETTINGS_W: f32 = CANVAS_W - 2.0 * MARGIN;
 /// From the centre of a value to its arrows; region names need the room.
 const SETTINGS_ARROW: f32 = 230.0;
+/// The room a row's label keeps on its left, which a long value never reaches.
+const SETTINGS_LABEL_W: f32 = 560.0;
 
 fn settings_tab_rect(index: usize) -> Rect {
     let all = SettingsTab::ALL.len() as f32;
@@ -1754,16 +1758,29 @@ fn settings_row_rect(slot: usize) -> Rect {
     Rect::new(MARGIN, SETTINGS_TOP + slot as f32 * SETTINGS_STEP, SETTINGS_W, SETTINGS_ROW_H)
 }
 
-fn settings_value_x(row: Rect) -> f32 {
-    row.x + row.w - 330.0
+/// Where a row's value is centred and how far its ‹ and › stand from that centre, for a value this
+/// wide. A short value sits where every row has it; a long one (a region with its ping) pushes the
+/// arrows apart and moves left, keeping › where it always is, so it is never cut short. It stops
+/// short of the row's label.
+fn settings_value_span(row: Rect, value_width: f32) -> (f32, f32) {
+    let right_arrow = row.x + row.w - 100.0;
+    let widest = (row.w - 100.0 - SETTINGS_LABEL_W) / 2.0;
+    let half = (value_width / 2.0 + 50.0).clamp(SETTINGS_ARROW, widest);
+    (right_arrow - half, half)
 }
 
 /// Click targets for the ‹ and › drawn either side of the value, wider than the glyphs.
-fn settings_arrow_rects(slot: usize) -> (Rect, Rect) {
-    let row = settings_row_rect(slot);
-    let value_x = settings_value_x(row);
+fn settings_arrow_rects(row: Rect, value_width: f32) -> (Rect, Rect) {
+    let (value_x, half) = settings_value_span(row, value_width);
     let target = |centre: f32| Rect::new(centre - 50.0, row.y, 100.0, row.h);
-    (target(value_x - SETTINGS_ARROW), target(value_x + SETTINGS_ARROW))
+    (target(value_x - half), target(value_x + half))
+}
+
+/// The region a game starts in: a saved region the service no longer lists becomes Automatic
+/// (empty), since it may no longer take this account. With no list (it failed to arrive) the saved
+/// one is kept.
+fn launch_region(saved: &str, regions: &[Region]) -> String {
+    if regions.is_empty() || regions.iter().any(|r| r.url == saved) { saved.to_owned() } else { String::new() }
 }
 
 /// A membership for previews and screenshots.
@@ -1812,6 +1829,18 @@ impl App {
     }
 
     /// My account: what the membership is, its time and what it includes, as label and value.
+    /// With Automatic chosen, which region has the lowest ping now, so the user knows where that
+    /// leaves them. The service makes the choice; this is the region the TV reaches fastest.
+    fn lowest_ping_note(&self) -> Option<String> {
+        let provider = self.provider_id()?;
+        if !self.stream_settings.region(&provider).is_empty() {
+            return None;
+        }
+        let region = account::lowest_ping(&self.regions)?;
+        let ms = region.ping_ms?;
+        Some(trf!("Lowest ping now: {} · {} ms.", "Menor ping ahora: {} · {} ms.", region.name, ms))
+    }
+
     fn account_lines(&self) -> Vec<(&'static str, String)> {
         let mut lines = Vec::new();
         if !self.user.is_empty() {
@@ -1874,7 +1903,8 @@ impl App {
                 .map_or_else(|| s.player.clone(), |(_, label)| (*label).to_owned()),
             SettingRow::Region => {
                 let chosen = self.provider_id().map(|idp| s.region(&idp).to_owned()).unwrap_or_default();
-                self.regions.iter().find(|r| r.url == chosen).map_or_else(|| tr!("Automatic", "Automática").to_owned(), |r| r.name.clone())
+                let ping = |r: &Region| r.ping_ms.map_or_else(String::new, |ms| format!(" · {ms} ms"));
+                self.regions.iter().find(|r| r.url == chosen).map_or_else(|| tr!("Automatic", "Automática").to_owned(), |r| format!("{}{}", r.name, ping(r)))
             }
             SettingRow::Launcher => if s.big_picture { "Big Picture" } else { tr!("Desktop", "Escritorio") }.to_owned(),
             SettingRow::TvGameMode => (if s.tv_game_mode { tr!("On", "Activado") } else { tr!("Off", "Desactivado") }).to_owned(),
@@ -2024,6 +2054,7 @@ impl App {
         // so the user can confirm on the TV they are on their alliance partner. No account data.
         // Kept out of the launch scope, which the core matches by exact equality.
         let provider = self.provider.clone();
+        let lowest_ping_note = self.lowest_ping_note();
         let p = &mut self.painter;
         p.text(window, tr!("Settings", "Configuración"), MARGIN, 64.0, 48.0, TEXT, true, Align::Left);
         if !provider.is_empty() {
@@ -2062,12 +2093,12 @@ impl App {
             }
             p.round_rect(window, rect, 16.0, if focused { BUTTON } else { PANEL });
             p.text(window, row.label(), rect.x + 40.0, rect.y + 19.0, 32.0, TEXT, true, Align::Left);
-            let value_x = settings_value_x(rect);
+            let (value_x, half) = settings_value_span(rect, p.text_width(value, 32.0, true));
             if focused && !row.opens() {
-                p.text(window, "‹", value_x - SETTINGS_ARROW, rect.y + 14.0, 36.0, ACCENT, true, Align::Center);
-                p.text(window, "›", value_x + SETTINGS_ARROW, rect.y + 14.0, 36.0, ACCENT, true, Align::Center);
+                p.text(window, "‹", value_x - half, rect.y + 14.0, 36.0, ACCENT, true, Align::Center);
+                p.text(window, "›", value_x + half, rect.y + 14.0, 36.0, ACCENT, true, Align::Center);
             }
-            let value = p.fit(value, 32.0, true, 2.0 * SETTINGS_ARROW - 60.0);
+            let value = p.fit(value, 32.0, true, 2.0 * half - 60.0);
             let shown = if row.opens() && focused { format!("{value}  ›") } else { value };
             p.text(window, &shown, value_x, rect.y + 19.0, 32.0, if focused { TEXT } else { DIM }, true, Align::Center);
             below = rect.y + rect.h;
@@ -2089,7 +2120,11 @@ impl App {
             let row = rows[focus];
             let used = p.paragraph(window, row.help(), Rect::new(MARGIN, help_y, SETTINGS_W, 160.0), 28.0, DIM, Align::Left);
             if !row.opens() && row != SettingRow::Language {
-                p.text(window, tr!("Changes apply to the next game you start.", "Los cambios se aplican al próximo juego que inicies."), MARGIN, help_y + used + 24.0, 28.0, TEXT, false, Align::Left);
+                let mut note = tr!("Changes apply to the next game you start.", "Los cambios se aplican al próximo juego que inicies.").to_owned();
+                if row == SettingRow::Region && let Some(lowest) = &lowest_ping_note {
+                    note = format!("{lowest} {note}");
+                }
+                p.text(window, &note, MARGIN, help_y + used + 24.0, 28.0, TEXT, false, Align::Left);
             }
         }
         let version = update::version_text();
@@ -2273,6 +2308,36 @@ fn spinner(p: &mut Painter, window: &mut Window, cx: f32, cy: f32, t: f32) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_long_value_pushes_the_arrows_apart_instead_of_being_cut() {
+        let row = Rect::new(80.0, 300.0, 1760.0, 74.0);
+        let right = row.x + row.w;
+        // Short values keep the place every row has.
+        assert_eq!(settings_value_span(row, 200.0), (right - 330.0, SETTINGS_ARROW));
+        // A long one: › stays put, the centre moves left, the room grows with it.
+        let (centre, half) = settings_value_span(row, 600.0);
+        assert_eq!(centre + half, right - 100.0);
+        assert_eq!(half, 350.0);
+        assert!(2.0 * half - 60.0 >= 600.0);
+        // Never into the label's room.
+        let (centre, half) = settings_value_span(row, 5000.0);
+        assert!(centre - half >= row.x + SETTINGS_LABEL_W);
+    }
+
+    #[test]
+    fn a_game_starts_in_a_listed_region_or_with_automatic() {
+        let region = |name: &str, url: &str, ping: Option<u32>| Region { name: name.into(), url: url.into(), ping_ms: ping };
+        let listed = [region("North", "https://north/", Some(18)), region("West", "https://west/", Some(85))];
+        assert_eq!(launch_region("https://west/", &listed), "https://west/");
+        assert_eq!(launch_region("", &listed), "");
+        // No longer listed: the service chooses.
+        assert_eq!(launch_region("https://gone/", &listed), "");
+        // Anything else saved that is no listed address: the service chooses.
+        assert_eq!(launch_region("nearest", &listed), "");
+        // The list did not arrive: the saved region stands.
+        assert_eq!(launch_region("https://west/", &[]), "https://west/");
+    }
     use super::*;
 
     #[test]

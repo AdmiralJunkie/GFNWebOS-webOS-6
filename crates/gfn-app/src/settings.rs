@@ -256,7 +256,7 @@ impl StreamSettings {
         self.max_bitrate_mbps = lower(self.bitrates(), self.max_bitrate_mbps);
     }
 
-    /// The address of the region chosen for this provider, empty for automatic.
+    /// The address of the region chosen for this provider: empty for automatic.
     pub fn region(&self, provider: &str) -> &str {
         self.regions.get(provider).map_or("", String::as_str)
     }
