@@ -1692,12 +1692,44 @@ impl SettingRow {
             Self::Bitrate => tr!("The most data the stream may use. Higher is sharper but needs a steadier network: above 50 Mbps needs strong 5 GHz Wi-Fi or a cable, and on weak Wi-Fi 20 Mbps or less avoids stutter.", "El máximo de datos que puede usar la transmisión. Más alto se ve más nítido, pero necesita una red más estable: por encima de 50 Mbps hace falta Wi-Fi de 5 GHz fuerte o un cable, y con Wi-Fi débil 20 Mbps o menos evita tirones."),
             Self::Codec => tr!("H.265 responds fastest on LG TVs and is the only one with HDR. With H.264 or AV1 the TV shows each picture later, about 120 ms instead of 50; AV1 is sharper at the same bitrate, which helps on a slow connection. 4K needs H.265 or AV1. If a stream does not start, choose another.", "H.265 responde más rápido en las TV LG y es el único con HDR. Con H.264 o AV1 la TV muestra cada imagen más tarde, unos 120 ms en lugar de 50; AV1 se ve más nítido con el mismo bitrate, lo que ayuda con una conexión lenta. 4K necesita H.265 o AV1. Si un juego no inicia, prueba con otro."),
             Self::Hdr => tr!("Streams HDR10 when the game and your membership support it, and needs H.265 (turning it on selects it). Experimental on this TV.", "Transmite en HDR10 cuando el juego y tu membresía lo admiten. Necesita H.265 (al activarlo se elige solo). Experimental en esta TV."),
-            Self::Player => tr!("Starfish is the TV's media player. NDL feeds the decoder directly and may respond faster, but plays only H.264 and H.265, without HDR (choosing it turns HDR off). If NDL will not start, the stream uses Starfish. Experimental.", "Starfish es el reproductor de la TV. NDL usa el decodificador directamente y puede responder más rápido, pero solo admite H.264 y H.265, sin HDR (al elegirlo se desactiva el HDR). Si NDL no inicia, la transmisión usa Starfish. Experimental."),
+            // Per choice: see player_help.
+            Self::Player => "",
             Self::Region => tr!("The data centre to play from, kept for each provider. Automatic lets the service choose; a nearer one responds faster.", "El centro de datos desde donde juegas, guardado por proveedor. En Automático elige el servicio; uno más cercano responde más rápido."),
             Self::Launcher => tr!("Big Picture can be used with a controller. Desktop is the normal Steam window, for a mouse and keyboard.", "Big Picture se maneja con un control. Escritorio es la ventana normal de Steam, para ratón y teclado."),
             Self::Vibration => tr!("Lets games vibrate your controller. Works with controllers plugged in by USB cable.", "Deja que los juegos hagan vibrar tu mando. Funciona con mandos conectados por cable USB."),
             Self::TvGameMode => tr!("Less delay: the TV skips its picture processing while you play, in SDR and HDR. Your picture modes come back when the game ends.", "Menos retardo: la TV se salta su procesado de imagen mientras juegas, en SDR y en HDR. Tus modos de imagen vuelven al terminar el juego."),
         }
+    }
+}
+
+/// How a value of [`settings::PLAYERS`] reads in Settings.
+fn player_label(player: &str) -> &'static str {
+    match player {
+        "ndl" => tr!("NDL – Direct", "NDL – Directo"),
+        "ndl-smooth1" => tr!("NDL – Smoothed ×1", "NDL – Suavizado ×1"),
+        "ndl-smooth2" => tr!("NDL – Smoothed ×2", "NDL – Suavizado ×2"),
+        _ => "Starfish",
+    }
+}
+
+fn player_help(player: &str) -> &'static str {
+    match player {
+        "ndl" => tr!(
+            "NDL sends each frame straight to the TV's decoder: the fastest choice. A frame that arrives late over Wi-Fi shows as a brief stutter. If NDL will not start, the stream uses Starfish.",
+            "NDL envía cada cuadro directo al decodificador de la TV: la opción más rápida. Un cuadro que llega tarde por Wi-Fi se ve como un breve tirón. Si NDL no inicia, la transmisión usa Starfish."
+        ),
+        "ndl-smooth1" => tr!(
+            "NDL with one frame kept in hand, so a frame that arrives late over Wi-Fi does not stutter. Adds about 17 ms at 60 fps, or 8 ms at 120 fps.",
+            "NDL con un cuadro de reserva, para que un cuadro que llega tarde por Wi-Fi no dé tirones. Añade unos 17 ms a 60 fps, u 8 ms a 120 fps."
+        ),
+        "ndl-smooth2" => tr!(
+            "NDL with two frames kept in hand, for weaker Wi-Fi. Adds about 33 ms at 60 fps, or 17 ms at 120 fps, and still responds faster than Starfish.",
+            "NDL con dos cuadros de reserva, para un Wi-Fi más débil. Añade unos 33 ms a 60 fps, o 17 ms a 120 fps, y aun así responde más rápido que Starfish."
+        ),
+        _ => tr!(
+            "Starfish is the TV's media player. It keeps several frames in hand, which hides Wi-Fi hiccups but shows each picture about 50 ms later than NDL.",
+            "Starfish es el reproductor de la TV. Guarda varios cuadros de reserva, lo que oculta los tropiezos del Wi-Fi, pero muestra cada imagen unos 50 ms más tarde que NDL."
+        ),
     }
 }
 
@@ -1867,11 +1899,7 @@ impl App {
                 .find(|(value, _)| *value == s.codec)
                 .map_or_else(|| s.codec.clone(), |(_, label)| (*label).to_owned()),
             SettingRow::Hdr => (if s.hdr { tr!("On", "Activado") } else { tr!("Off", "Desactivado") }).to_owned(),
-            SettingRow::Player if s.player == "ndl" => tr!("NDL (H.264 only)", "NDL (solo H.264)").to_owned(),
-            SettingRow::Player => settings::PLAYERS
-                .iter()
-                .find(|(value, _)| *value == s.player)
-                .map_or_else(|| s.player.clone(), |(_, label)| (*label).to_owned()),
+            SettingRow::Player => player_label(&s.player).to_owned(),
             SettingRow::Region => {
                 let chosen = self.provider_id().map(|idp| s.region(&idp).to_owned()).unwrap_or_default();
                 self.regions.iter().find(|r| r.url == chosen).map_or_else(|| tr!("Automatic", "Automática").to_owned(), |r| r.name.clone())
@@ -1907,26 +1935,15 @@ impl App {
                 let values = settings::codecs();
                 s.codec = next(&values, s.codec.as_str(), forward, wrap).to_owned();
                 s.hdr &= s.codec == "h265";
-                if !matches!(s.codec.as_str(), "h264" | "h265") {
-                    s.player = "starfish".into();
-                }
             }
             SettingRow::Hdr => {
                 s.hdr = next(&[false, true], s.hdr, forward, wrap);
                 if s.hdr {
                     s.codec = "h265".into();
-                    s.player = "starfish".into();
                 }
             }
             SettingRow::Player => {
-                let values: Vec<&str> = settings::PLAYERS.iter().map(|(v, _)| *v).collect();
-                s.player = next(&values, s.player.as_str(), forward, wrap).to_owned();
-                if s.player == "ndl" {
-                    if !matches!(s.codec.as_str(), "h264" | "h265") {
-                        s.codec = "h265".into();
-                    }
-                    s.hdr = false;
-                }
+                s.player = next(&settings::PLAYERS, s.player.as_str(), forward, wrap).to_owned();
             }
             SettingRow::Region => {
                 let Some(provider) = provider else { return };
@@ -2026,6 +2043,7 @@ impl App {
         // so the user can confirm on the TV they are on their alliance partner. No account data.
         // Kept out of the launch scope, which the core matches by exact equality.
         let provider = self.provider.clone();
+        let player = self.stream_settings.player.clone();
         let p = &mut self.painter;
         p.text(window, tr!("Settings", "Configuración"), MARGIN, 64.0, 48.0, TEXT, true, Align::Left);
         if !provider.is_empty() {
@@ -2089,7 +2107,8 @@ impl App {
             p.paragraph(window, tr!("Settings only offer the picture sizes and frame rates your membership includes.", "Ajustes solo ofrece los tamaños de imagen y cuadros por segundo que incluye tu membresía."), Rect::new(MARGIN, help_y, SETTINGS_W, 120.0), 28.0, DIM, Align::Left);
         } else if !on_tabs {
             let row = rows[focus];
-            let used = p.paragraph(window, row.help(), Rect::new(MARGIN, help_y, SETTINGS_W, 160.0), 28.0, DIM, Align::Left);
+            let help = if row == SettingRow::Player { player_help(&player) } else { row.help() };
+            let used = p.paragraph(window, help, Rect::new(MARGIN, help_y, SETTINGS_W, 160.0), 28.0, DIM, Align::Left);
             if !row.opens() && row != SettingRow::Language {
                 p.text(window, tr!("Changes apply to the next game you start.", "Los cambios se aplican al próximo juego que inicies."), MARGIN, help_y + used + 24.0, 28.0, TEXT, false, Align::Left);
             }

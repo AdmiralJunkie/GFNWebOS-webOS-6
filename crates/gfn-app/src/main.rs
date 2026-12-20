@@ -490,10 +490,10 @@ fn backend(audio: Audio) -> (SinkBackend, Option<Frames>) {
 fn backend(audio: Audio) -> (SinkBackend, Option<Frames>) {
     let starfish = gfn_sink::starfish::decoder_factory(app_id(), gfn_starfish::Rect::FULL_HD);
     let app = app_id();
-    // NDL is an experiment; if it will not open, the stream still plays through Starfish.
+    // If NDL will not open, the stream still plays through Starfish.
     let decoder: Arc<gfn_sink::DecoderFactory> = Arc::new(move |config: &gfn_sink::MediaStreamConfig| {
-        if gfn_sink::use_ndl() {
-            match gfn_sink::ndl::NdlDecoder::open(&app, config) {
+        if let Some(smoothing) = gfn_sink::ndl() {
+            match gfn_sink::ndl::NdlDecoder::open(&app, config, smoothing) {
                 Ok(decoder) => return Ok(Box::new(decoder) as Box<dyn gfn_sink::VideoDecoder>),
                 Err(error) => eprintln!("ndl: {error}; using Starfish"),
             }

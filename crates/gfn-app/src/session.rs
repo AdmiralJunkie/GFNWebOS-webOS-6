@@ -222,7 +222,7 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
     let ready = engine_call(&mut engine, json!({"type": "hello", "protocolVersion": ENGINE_PROTOCOL_VERSION}))?;
     let mut capabilities = ready["capabilities"].clone();
     capabilities["nativeHdrSupported"] = json!(launch.settings.hdr);
-    gfn_sink::set_use_ndl(launch.settings.player == "ndl");
+    gfn_sink::set_ndl(launch.settings.ndl_smoothing());
 
     for (key, value) in launch.settings.core_settings() {
         call("settings.set", json!({"key": key, "value": value}), 10)?;

@@ -19,9 +19,10 @@ pub const BITRATES: [u32; 10] = [10, 15, 20, 25, 30, 40, 50, 60, 75, 100];
 /// No "auto": the core starts an embedded stream with "auto" as H.264, which would hide H.265.
 /// [`codecs`] leaves out AV1 where the TV says it cannot decode it.
 pub const CODECS: [(&str, &str); 3] = [("h264", "H.264"), ("h265", "H.265"), ("av1", "AV1")];
-/// The TV's video paths: Starfish (media pipeline, H.264/H.265, HDR) or NDL (direct decoder,
-/// H.264 only), which moonlight-tv uses on webOS 4 for latency.
-pub const PLAYERS: [(&str, &str); 2] = [("starfish", "Starfish"), ("ndl", "NDL (H.264 and H.265, no HDR)")];
+/// The TV's video paths: Starfish (the media pipeline) or NDL (straight to the decoder, as
+/// moonlight-tv plays), with none, one or two frames held back to hide late frames. On an
+/// OLED48A16LA NDL showed 4K60 about 50 ms sooner than Starfish.
+pub const PLAYERS: [&str; 4] = ["starfish", "ndl", "ndl-smooth1", "ndl-smooth2"];
 
 /// The TV's own list of what its decoder takes; the app sandbox shows it on webOS 4.
 const DECODER_CONFIG: &str = "/etc/umediaserver/device_codec_capability_config.json";
@@ -143,7 +144,7 @@ pub struct StreamSettings {
     pub codec: String,
     /// HDR10, which needs H.265; turning it on picks H.265.
     pub hdr: bool,
-    /// One of [`PLAYERS`]; NDL implies H.264 or H.265 without HDR.
+    /// One of [`PLAYERS`].
     pub player: String,
     /// Provider `idpId` to the address of the region to play from; empty or missing is automatic.
     pub regions: BTreeMap<String, String>,
@@ -176,7 +177,8 @@ impl Default for StreamSettings {
             max_bitrate_mbps,
             codec: codec.into(),
             hdr: false,
-            player: "starfish".into(),
+            // NDL on the TV: Starfish takes over if NDL will not open.
+            player: if TV { "ndl" } else { "starfish" }.into(),
             regions: BTreeMap::new(),
             big_picture: true,
             tv_game_mode: true,
@@ -211,8 +213,8 @@ impl StreamSettings {
             settings.codec = codec.to_owned();
         }
         settings.hdr = stored["hdr"].as_bool().unwrap_or(false) && settings.codec == "h265";
-        if TV && stored["player"].as_str() == Some("ndl") && matches!(settings.codec.as_str(), "h264" | "h265") && !settings.hdr {
-            settings.player = "ndl".into();
+        if let Some(player) = stored["player"].as_str().filter(|p| TV && PLAYERS.contains(p)) {
+            settings.player = player.to_owned();
         }
         settings.fit_to_decoder();
         settings.big_picture = stored["bigPicture"].as_bool().unwrap_or(settings.big_picture);
@@ -239,6 +241,16 @@ impl StreamSettings {
 
     /// The [`FRAME_RATES`] this TV's decoder takes with the chosen codec and resolution, up to what
     /// the account's membership includes there.
+    /// `Some(frames held back)` when the stream plays through NDL.
+    pub fn ndl_smoothing(&self) -> Option<u32> {
+        match self.player.as_str() {
+            "ndl" => Some(0),
+            "ndl-smooth1" => Some(1),
+            "ndl-smooth2" => Some(2),
+            _ => None,
+        }
+    }
+
     pub fn frame_rates(&self) -> Vec<u32> {
         let rates = frame_rates_in(decoder_config(), &self.codec, &self.resolution);
         let most = plan_fps(&self.plan, &self.resolution).unwrap_or(0);
