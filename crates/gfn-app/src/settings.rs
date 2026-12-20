@@ -21,7 +21,7 @@ pub const BITRATES: [u32; 10] = [10, 15, 20, 25, 30, 40, 50, 60, 75, 100];
 pub const CODECS: [(&str, &str); 3] = [("h264", "H.264"), ("h265", "H.265"), ("av1", "AV1")];
 /// The TV's video paths: Starfish (media pipeline, H.264/H.265, HDR) or NDL (direct decoder,
 /// H.264 only), which moonlight-tv uses on webOS 4 for latency.
-pub const PLAYERS: [(&str, &str); 2] = [("starfish", "Starfish"), ("ndl", "NDL (H.264 only)")];
+pub const PLAYERS: [(&str, &str); 2] = [("starfish", "Starfish"), ("ndl", "NDL (H.264 and H.265, no HDR)")];
 
 /// The TV's own list of what its decoder takes; the app sandbox shows it on webOS 4.
 const DECODER_CONFIG: &str = "/etc/umediaserver/device_codec_capability_config.json";
@@ -143,7 +143,7 @@ pub struct StreamSettings {
     pub codec: String,
     /// HDR10, which needs H.265; turning it on picks H.265.
     pub hdr: bool,
-    /// One of [`PLAYERS`]; NDL implies H.264 without HDR.
+    /// One of [`PLAYERS`]; NDL implies H.264 or H.265 without HDR.
     pub player: String,
     /// Provider `idpId` to the address of the region to play from; empty or missing is automatic.
     pub regions: BTreeMap<String, String>,
@@ -211,7 +211,7 @@ impl StreamSettings {
             settings.codec = codec.to_owned();
         }
         settings.hdr = stored["hdr"].as_bool().unwrap_or(false) && settings.codec == "h265";
-        if TV && stored["player"].as_str() == Some("ndl") && settings.codec == "h264" {
+        if TV && stored["player"].as_str() == Some("ndl") && matches!(settings.codec.as_str(), "h264" | "h265") && !settings.hdr {
             settings.player = "ndl".into();
         }
         settings.fit_to_decoder();

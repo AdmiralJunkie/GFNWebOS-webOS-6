@@ -1692,7 +1692,7 @@ impl SettingRow {
             Self::Bitrate => tr!("The most data the stream may use. Higher is sharper but needs a steadier network: above 50 Mbps needs strong 5 GHz Wi-Fi or a cable, and on weak Wi-Fi 20 Mbps or less avoids stutter.", "El máximo de datos que puede usar la transmisión. Más alto se ve más nítido, pero necesita una red más estable: por encima de 50 Mbps hace falta Wi-Fi de 5 GHz fuerte o un cable, y con Wi-Fi débil 20 Mbps o menos evita tirones."),
             Self::Codec => tr!("H.265 responds fastest on LG TVs and is the only one with HDR. With H.264 or AV1 the TV shows each picture later, about 120 ms instead of 50; AV1 is sharper at the same bitrate, which helps on a slow connection. 4K needs H.265 or AV1. If a stream does not start, choose another.", "H.265 responde más rápido en las TV LG y es el único con HDR. Con H.264 o AV1 la TV muestra cada imagen más tarde, unos 120 ms en lugar de 50; AV1 se ve más nítido con el mismo bitrate, lo que ayuda con una conexión lenta. 4K necesita H.265 o AV1. Si un juego no inicia, prueba con otro."),
             Self::Hdr => tr!("Streams HDR10 when the game and your membership support it, and needs H.265 (turning it on selects it). Experimental on this TV.", "Transmite en HDR10 cuando el juego y tu membresía lo admiten. Necesita H.265 (al activarlo se elige solo). Experimental en esta TV."),
-            Self::Player => tr!("Starfish is the TV's media player. NDL feeds the decoder directly and may respond faster, but plays only H.264 without HDR (choosing it selects H.264). Experimental.", "Starfish es el reproductor de la TV. NDL usa el decodificador directamente y puede responder más rápido, pero solo admite H.264 sin HDR (al elegirlo se selecciona H.264). Experimental."),
+            Self::Player => tr!("Starfish is the TV's media player. NDL feeds the decoder directly and may respond faster, but plays only H.264 and H.265, without HDR (choosing it turns HDR off). If NDL will not start, the stream uses Starfish. Experimental.", "Starfish es el reproductor de la TV. NDL usa el decodificador directamente y puede responder más rápido, pero solo admite H.264 y H.265, sin HDR (al elegirlo se desactiva el HDR). Si NDL no inicia, la transmisión usa Starfish. Experimental."),
             Self::Region => tr!("The data centre to play from, kept for each provider. Automatic lets the service choose; a nearer one responds faster.", "El centro de datos desde donde juegas, guardado por proveedor. En Automático elige el servicio; uno más cercano responde más rápido."),
             Self::Launcher => tr!("Big Picture can be used with a controller. Desktop is the normal Steam window, for a mouse and keyboard.", "Big Picture se maneja con un control. Escritorio es la ventana normal de Steam, para ratón y teclado."),
             Self::Vibration => tr!("Lets games vibrate your controller. Works with controllers plugged in by USB cable.", "Deja que los juegos hagan vibrar tu mando. Funciona con mandos conectados por cable USB."),
@@ -1907,7 +1907,7 @@ impl App {
                 let values = settings::codecs();
                 s.codec = next(&values, s.codec.as_str(), forward, wrap).to_owned();
                 s.hdr &= s.codec == "h265";
-                if s.codec != "h264" {
+                if !matches!(s.codec.as_str(), "h264" | "h265") {
                     s.player = "starfish".into();
                 }
             }
@@ -1922,7 +1922,9 @@ impl App {
                 let values: Vec<&str> = settings::PLAYERS.iter().map(|(v, _)| *v).collect();
                 s.player = next(&values, s.player.as_str(), forward, wrap).to_owned();
                 if s.player == "ndl" {
-                    s.codec = "h264".into();
+                    if !matches!(s.codec.as_str(), "h264" | "h265") {
+                        s.codec = "h265".into();
+                    }
                     s.hdr = false;
                 }
             }
