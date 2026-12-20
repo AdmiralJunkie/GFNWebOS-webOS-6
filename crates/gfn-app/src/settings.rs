@@ -76,8 +76,14 @@ fn fits(limit: DecoderLimit, width: u64, height: u64, fps: u64) -> bool {
     // Higher frame rates up to 2560x1440 while they fit in the decoder's pixel rate. Declared as they
     // are, 1440p120 is refused at load ("601 Resource Allocation Error", a UM7400 and an OLED48A16LA);
     // with a 4K60 envelope (gfn-sink's starfish.rs) the OLED48A16LA plays it.
-    fps <= limit.fps || (width <= 2560 && height <= 1440 && width * height * fps <= limit.width * limit.height * limit.fps)
+    fps <= limit.fps
+        || (width <= 2560 && height <= 1440 && width * height * fps <= limit.width * limit.height * limit.fps)
+        || (TRY_4K120 && width == 3840 && height == 2160 && fps == 120)
 }
+
+/// Test builds only: offer 4K at 120 fps although it is twice the decoder's 4K60 pixel rate, to see
+/// what the TV does with it (declared as a 4K60 envelope with Starfish, as 1440p120 is).
+const TRY_4K120: bool = true;
 
 /// A picture size and frame rate the account's membership includes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -405,8 +411,10 @@ mod tests {
         assert_eq!(rates("h265", "1920x1080"), [30, 60, 120]);
         // 1440p120 fits the pixel rate; it plays through a 4K60 envelope (refused as declared).
         assert_eq!(rates("h265", "2560x1440"), [30, 60, 120]);
-        assert_eq!(rates("h265", "3840x2160"), [30, 60]);
-        assert_eq!(rates("h264", "3840x2160"), [30]);
+        let expected_4k: &[u32] = if TRY_4K120 { &[30, 60, 120] } else { &[30, 60] };
+        assert_eq!(rates("h265", "3840x2160"), expected_4k);
+        let expected_h264: &[u32] = if TRY_4K120 { &[30, 120] } else { &[30] };
+        assert_eq!(rates("h264", "3840x2160"), expected_h264); // not offered: see codec_takes
         // Nothing listed, nothing ruled out.
         assert_eq!(rates("av1", "3840x2160"), FRAME_RATES);
         assert_eq!(frame_rates_in(None, "h265", "3840x2160"), FRAME_RATES);
