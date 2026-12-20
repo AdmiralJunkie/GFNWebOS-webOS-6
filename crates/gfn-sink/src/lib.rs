@@ -72,16 +72,18 @@ fn set_picture_stats(stats: Option<PictureStats>) {
     *PICTURE.lock().unwrap_or_else(|e| e.into_inner()) = stats;
 }
 
-/// Whether the next stream on the TV plays through NDL instead of Starfish. Chosen per session in
-/// Settings, while the backend is built once at startup.
-static USE_NDL: AtomicBool = AtomicBool::new(false);
+/// Whether the next stream on the TV plays through NDL instead of Starfish, and how many frames
+/// NDL's pacer holds back (0: none). Chosen per session in Settings, while the backend is built
+/// once at startup.
+static NDL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
-pub fn set_use_ndl(enabled: bool) {
-    USE_NDL.store(enabled, Ordering::Relaxed);
+pub fn set_ndl(smoothing: Option<u32>) {
+    NDL.store(smoothing.and_then(|frames| i32::try_from(frames).ok()).unwrap_or(-1), Ordering::Relaxed);
 }
 
-pub fn use_ndl() -> bool {
-    USE_NDL.load(Ordering::Relaxed)
+/// `Some(frames held back)` when the next stream plays through NDL.
+pub fn ndl() -> Option<u32> {
+    u32::try_from(NDL.load(Ordering::Relaxed)).ok()
 }
 
 static HDR_LISTENER: std::sync::Mutex<Option<fn(bool)>> = std::sync::Mutex::new(None);

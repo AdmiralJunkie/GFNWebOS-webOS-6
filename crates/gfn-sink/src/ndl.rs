@@ -2,22 +2,31 @@
 //! media pipeline in between, which is why moonlight-tv prefers it over Starfish (ss4s
 //! `ndl-webos4` and `ndl-webos5`).
 //!
-//! - API v1 (webOS 4, [`NdlDecoder`] with H.264): `NDL_DirectVideoOpen` and a callback per frame.
-//! - API v2 (webOS 5+, [`NdlDecoder`] with H.265): `NDL_DirectMediaLoad` with a media description,
+//! - API v2 (webOS 5+, H.264, H.265 and AV1): `NDL_DirectMediaLoad` with a media description,
 //!   then `NDL_DirectVideoPlay` with a timestamp in milliseconds since the load, as ss4s's
 //!   `ndl-webos5` does. There is no callback per frame; the frames the TV holds
-//!   (`NDL_DirectVideoGetRenderBufferLength`) stand in for the display lag. No HDR yet.
+//!   (`NDL_DirectVideoGetRenderBufferLength`) stand in for the display lag. HDR10 from the
+//!   stream's Main 10 header and its SEI messages (`NDL_DirectVideoSetHDRInfo`).
+//! - API v1 (webOS 4, H.264 only, used where v2 is missing): `NDL_DirectVideoOpen` and a callback
+//!   per frame. An OLED48A16LA (webOS 6) has v2 only.
+//!
+//! NDL shows each frame as soon as it arrives, so one that Wi-Fi delivers late shows as a stutter.
+//! With smoothing, a pacer thread holds frames back by one or two frame lengths and plays each at
+//! its sender time (`EncodedFrame::timestamp`), so a frame up to that late still shows on time.
 //!
 //! The library is dlopen'd and each function looked up on its own, so a TV without the library,
 //! or without one of the APIs, only loses that option.
 
+use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock, mpsc};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use opennow_streamer_platform_webos::{EncodedFrame, MediaStreamConfig, MediaVideoCodec};
 
+use crate::headers::{self, HdrMetadata};
 use crate::{Decoded, VideoDecoder};
 
 const LIBRARY: &CStr = c"libNDL_directmedia.so.1";
@@ -53,8 +62,19 @@ struct MediaInfo {
     audio: [u64; 4],
 }
 
-/// `NDL_VIDEO_TYPE_H265` (API v2).
-const NDL_VIDEO_TYPE_H265: c_int = 2;
+/// `NDL_VIDEO_TYPE_*` (API v2).
+fn v2_video_type(codec: MediaVideoCodec) -> c_int {
+    match codec {
+        MediaVideoCodec::H264 => 1,
+        MediaVideoCodec::H265 => 2,
+        MediaVideoCodec::Av1 => 4,
+    }
+}
+
+/// `NDL_DirectVideoSetHDRInfo`: the NDK header declares twelve ints, newer firmware (ss4s) takes
+/// a struct of fifteen, passed the same way on ARM; the last three (transfer, primaries, matrix)
+/// are ignored by the older one.
+type SetHdrInfo = extern "C" fn(c_int, c_int, c_int, c_int, c_int, c_int, c_int, c_int, c_int, c_int, c_int, c_int, c_int, c_int, c_int) -> c_int;
 
 /// API v1 functions.
 struct V1 {
@@ -71,6 +91,7 @@ struct V2 {
     media_unload: extern "C" fn() -> c_int,
     video_play: extern "C" fn(*const c_void, u32, i64) -> c_int,
     render_buffer_length: extern "C" fn(*mut c_int) -> c_int,
+    set_hdr_info: Option<SetHdrInfo>,
 }
 
 struct Api {
@@ -125,6 +146,7 @@ fn load(app_id: &str) -> Result<Api, String> {
                 media_unload: std::mem::transmute(symbol(c"NDL_DirectMediaUnload")?),
                 video_play: std::mem::transmute(symbol(c"NDL_DirectVideoPlay")?),
                 render_buffer_length: std::mem::transmute(symbol(c"NDL_DirectVideoGetRenderBufferLength")?),
+                set_hdr_info: symbol(c"NDL_DirectVideoSetHDRInfo").ok().map(|address| std::mem::transmute::<*mut c_void, SetHdrInfo>(address)),
             })
         })();
         eprintln!("ndl: API v1 {}, API v2 {}", if v1.is_ok() { "found" } else { "missing" }, if v2.is_ok() { "found" } else { "missing" });
@@ -167,7 +189,132 @@ extern "C" fn on_load_event(kind: c_int, number: i64, text: *const c_char) {
 /// Which API a decoder plays through, and its state.
 enum Path {
     V1 { done_at_open: u64 },
-    V2 { loaded: Instant, frame_ms: f64, held: c_int, lag_sum_ms: f64, lag_count: u32 },
+    V2(V2State),
+}
+
+struct V2State {
+    loaded: Instant,
+    frame_ms: f64,
+    held: c_int,
+    lag_sum_ms: f64,
+    lag_count: u32,
+    h265: bool,
+    hdr: Option<bool>,
+    pacer: Option<Pacer>,
+}
+
+/// What the pacer thread reports back.
+#[derive(Default)]
+struct Counts {
+    rejected: AtomicU64,
+    queued: AtomicU64,
+    late: AtomicU64,
+    refused_since_asked: AtomicBool,
+}
+
+struct Paced {
+    data: Arc<[u8]>,
+    timestamp: u64,
+    clock_rate: u32,
+    arrived: Instant,
+}
+
+struct Pacer {
+    frames: usize,
+    send: Option<mpsc::Sender<Paced>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+fn play_v2(api: &Api, v2: &V2, loaded: Instant, data: &[u8]) -> c_int {
+    let Ok(size) = u32::try_from(data.len()) else { return -1 };
+    let pts = i64::try_from(loaded.elapsed().as_millis()).unwrap_or(i64::MAX);
+    let _ = api;
+    (v2.video_play)(data.as_ptr().cast(), size, pts)
+}
+
+/// The pacer: plays each frame `frames` frame lengths after the earliest arrival its sender time
+/// allows, tracking that baseline once a second so clock drift and route changes don't add lag.
+/// A frame later than the margin plays at once; the queue never holds more than a few frames.
+fn pace(api: &'static Api, loaded: Instant, frames: usize, fps: u32, receive: mpsc::Receiver<Paced>, counts: Arc<Counts>) {
+    let Ok(v2) = api.v2.as_ref() else { return };
+    let delay = frames as f64 / f64::from(fps.max(1));
+    let epoch = Instant::now();
+    let mut queue: VecDeque<(Instant, Arc<[u8]>)> = VecDeque::new();
+    let (mut media, mut last): (f64, Option<u32>) = (0.0, None);
+    let (mut base, mut earliest, mut window) = (None::<f64>, f64::MAX, Instant::now());
+    loop {
+        let wait = queue.front().map_or(Duration::from_millis(500), |(due, _)| due.saturating_duration_since(Instant::now()));
+        match receive.recv_timeout(wait) {
+            Ok(frame) => {
+                let arrived = frame.arrived.duration_since(epoch).as_secs_f64();
+                // RTP timestamps are 32-bit; a jump of over a second is a new timeline.
+                #[allow(clippy::cast_possible_truncation)]
+                let stamp = frame.timestamp as u32;
+                let step = match (last, frame.clock_rate) {
+                    (Some(previous), rate) if rate > 0 => f64::from(stamp.wrapping_sub(previous)) / f64::from(rate),
+                    _ => f64::NAN,
+                };
+                if frame.clock_rate == 0 {
+                    media = arrived;
+                } else if step.is_finite() && step <= 1.0 {
+                    media += step;
+                } else {
+                    media = 0.0;
+                    base = None;
+                    earliest = f64::MAX;
+                }
+                last = Some(stamp);
+                let offset = arrived - media;
+                earliest = earliest.min(offset);
+                let baseline = *base.get_or_insert(offset);
+                let due_at = (media + baseline + delay).max(0.0);
+                if due_at < arrived {
+                    counts.late.fetch_add(1, Ordering::Relaxed);
+                }
+                queue.push_back((epoch + Duration::from_secs_f64(due_at), frame.data));
+                counts.queued.fetch_add(1, Ordering::Relaxed);
+                if window.elapsed() >= Duration::from_secs(1) {
+                    base = Some(baseline + (earliest - baseline) / 2.0);
+                    earliest = f64::MAX;
+                    window = Instant::now();
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        let now = Instant::now();
+        while let Some((due, _)) = queue.front() {
+            if *due > now && queue.len() <= frames + 3 {
+                break;
+            }
+            let Some((_, data)) = queue.pop_front() else { break };
+            counts.queued.fetch_sub(1, Ordering::Relaxed);
+            let rc = play_v2(api, v2, loaded, &data);
+            if rc != 0 {
+                if counts.rejected.fetch_add(1, Ordering::Relaxed) % 60 == 0 {
+                    eprintln!("ndl: frame refused ({rc}): {}", api.error());
+                }
+                counts.refused_since_asked.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+/// HDR10 metadata for NDL. ss4s passes Moonlight's units: luminance maximum in cd/m², minimum in
+/// 0.0001 cd/m², the rest as in the SEI.
+fn set_hdr_info(v2: &V2, metadata: &HdrMetadata) {
+    let Some(set) = v2.set_hdr_info else {
+        eprintln!("ndl: no NDL_DirectVideoSetHDRInfo; the TV goes by the stream alone");
+        return;
+    };
+    let [gx, gy, bx, by, rx, ry] = metadata.primaries.map(c_int::from);
+    let [wx, wy] = metadata.white_point.map(c_int::from);
+    let max = c_int::try_from(metadata.max_luminance / 10_000).unwrap_or(c_int::MAX);
+    let min = c_int::try_from(metadata.min_luminance).unwrap_or(c_int::MAX);
+    let (cll, fall) = (c_int::from(metadata.max_content_light), c_int::from(metadata.max_average_light));
+    // Transfer 16 (SMPTE ST 2084), primaries 9 and matrix 9 (BT.2020).
+    let rc = set(gx, gy, bx, by, rx, ry, wx, wy, max, min, cll, fall, 16, 9, 9);
+    eprintln!("ndl: HDR info {metadata:?} -> {rc}");
 }
 
 /// Only one NDL video can be open per process; the video thread opens at most one at a time.
@@ -178,16 +325,46 @@ pub struct NdlDecoder {
     rejected: u64,
     since: Instant,
     lag_window: (Instant, i64, i64),
+    counts: Arc<Counts>,
 }
 
 impl NdlDecoder {
-    pub fn open(app_id: &str, config: &MediaStreamConfig) -> Result<Self, String> {
+    /// `smoothing` is how many frames the pacer holds back; 0 plays each frame as it arrives.
+    pub fn open(app_id: &str, config: &MediaStreamConfig, smoothing: u32) -> Result<Self, String> {
         let api = api(app_id)?;
         let width = c_int::try_from(config.width).map_err(|e| e.to_string())?;
         let height = c_int::try_from(config.height).map_err(|e| e.to_string())?;
-        let path = match config.codec {
-            MediaVideoCodec::H264 => {
-                let v1 = api.v1.as_ref().map_err(Clone::clone)?;
+        let counts = Arc::new(Counts::default());
+        let path = match (&api.v2, config.codec) {
+            (Ok(v2), codec) => {
+                let mut info = MediaInfo { width, height, video_type: v2_video_type(codec), unknown1: 0, audio: [0; 4] };
+                if (v2.media_load)(&raw mut info, on_load_event) != 0 {
+                    return Err(format!("NDL_DirectMediaLoad {} {width}x{height}: {}", codec.label(), api.error()));
+                }
+                let loaded = Instant::now();
+                let pacer = (smoothing > 0).then(|| {
+                    let (send, receive) = mpsc::channel();
+                    let (frames, fps, counts) = (smoothing as usize, config.fps, Arc::clone(&counts));
+                    let thread = std::thread::Builder::new()
+                        .name("ndl-pacer".into())
+                        .spawn(move || pace(api, loaded, frames, fps, receive, counts))
+                        .ok();
+                    Pacer { frames, send: Some(send), thread }
+                });
+                eprintln!("ndl: v2 loaded {} {width}x{height}@{} smoothing={smoothing}", codec.label(), config.fps);
+                Path::V2(V2State {
+                    loaded,
+                    frame_ms: 1000.0 / f64::from(config.fps.max(1)),
+                    held: 0,
+                    lag_sum_ms: 0.0,
+                    lag_count: 0,
+                    h265: codec == MediaVideoCodec::H265,
+                    hdr: None,
+                    pacer,
+                })
+            }
+            (Err(missing), MediaVideoCodec::H264) => {
+                let v1 = api.v1.as_ref().map_err(|e| format!("{missing}; {e}"))?;
                 let mut info = VideoInfo { width, height, source: 0 };
                 if (v1.video_open)(&raw mut info) != 0 {
                     return Err(format!("NDL_DirectVideoOpen {width}x{height}: {}", api.error()));
@@ -195,26 +372,17 @@ impl NdlDecoder {
                 (v1.video_set_callback)(on_frame_done);
                 let (x, y, w, h) = fit_full_hd(width, height);
                 (v1.video_set_area)(x, y, w, h);
-                eprintln!("ndl: v1 open {width}x{height}@{} area {x},{y} {w}x{h}", config.fps);
+                eprintln!("ndl: v1 open {width}x{height}@{} area {x},{y} {w}x{h} (no smoothing on API v1)", config.fps);
                 Path::V1 { done_at_open: DONE.load(Ordering::Relaxed) }
             }
-            MediaVideoCodec::H265 => {
-                let v2 = api.v2.as_ref().map_err(Clone::clone)?;
-                let mut info = MediaInfo { width, height, video_type: NDL_VIDEO_TYPE_H265, unknown1: 0, audio: [0; 4] };
-                if (v2.media_load)(&raw mut info, on_load_event) != 0 {
-                    return Err(format!("NDL_DirectMediaLoad H.265 {width}x{height}: {}", api.error()));
-                }
-                eprintln!("ndl: v2 loaded H.265 {width}x{height}@{}", config.fps);
-                Path::V2 { loaded: Instant::now(), frame_ms: 1000.0 / f64::from(config.fps.max(1)), held: 0, lag_sum_ms: 0.0, lag_count: 0 }
-            }
-            other => return Err(format!("NDL plays H.264 and H.265, not {}", other.label())),
+            (Err(missing), other) => return Err(format!("{missing}; API v1 plays H.264 only, not {}", other.label())),
         };
-        Ok(Self { api, path, fed: 0, rejected: 0, since: Instant::now(), lag_window: (Instant::now(), 0, 0) })
+        Ok(Self { api, path, fed: 0, rejected: 0, since: Instant::now(), lag_window: (Instant::now(), 0, 0), counts })
     }
 
     /// API v2: the frames the TV holds, times a frame's length, as ss4s estimates the latency.
     fn sample_v2(&mut self) {
-        let Path::V2 { frame_ms, held, lag_sum_ms, lag_count, .. } = &mut self.path else { return };
+        let Path::V2(V2State { frame_ms, held, lag_sum_ms, lag_count, .. }) = &mut self.path else { return };
         let Ok(v2) = self.api.v2.as_ref() else { return };
         let mut length: c_int = 0;
         if (v2.render_buffer_length)(&raw mut length) == 0 {
@@ -229,13 +397,21 @@ impl NdlDecoder {
             self.sample_v2();
             self.lag_window.0 = Instant::now();
         }
-        let Path::V2 { held, lag_sum_ms, lag_count, .. } = &mut self.path else { return };
+        let Path::V2(V2State { held, lag_sum_ms, lag_count, pacer, frame_ms, .. }) = &mut self.path else { return };
         if *lag_count > 0 && self.since.elapsed() >= Duration::from_secs(1) {
+            // With smoothing, the frames held back count towards the lag too.
+            let smoothing = pacer.as_ref().map_or(0.0, |pacer| pacer.frames as f64 * *frame_ms);
             #[allow(clippy::cast_possible_truncation)]
-            let average = (*lag_sum_ms / f64::from(*lag_count)) as i64;
+            let average = (*lag_sum_ms / f64::from(*lag_count) + smoothing) as i64;
             crate::set_display_lag_ms(Some(average));
             if self.lag_window.2 % 5 == 4 {
-                eprintln!("ndl: fed={} rejected={} held={held} buffer-lag avg={average}ms", self.fed, self.rejected);
+                eprintln!(
+                    "ndl: fed={} rejected={} held={held} queued={} late={} buffer-lag avg={average}ms",
+                    self.fed,
+                    self.rejected + self.counts.rejected.load(Ordering::Relaxed),
+                    self.counts.queued.load(Ordering::Relaxed),
+                    self.counts.late.load(Ordering::Relaxed),
+                );
             }
             self.lag_window.2 += 1;
             (*lag_sum_ms, *lag_count) = (0.0, 0);
@@ -244,7 +420,7 @@ impl NdlDecoder {
     }
 
     fn report(&mut self) {
-        if matches!(self.path, Path::V2 { .. }) {
+        if matches!(self.path, Path::V2(_)) {
             self.report_v2();
             return;
         }
@@ -289,25 +465,52 @@ fn fit_full_hd(width: c_int, height: c_int) -> (c_int, c_int, c_int, c_int) {
 impl VideoDecoder for NdlDecoder {
     fn decode(&mut self, frame: &EncodedFrame) -> Result<Decoded, String> {
         let size = u32::try_from(frame.data.len()).map_err(|e| e.to_string())?;
-        let rc = match (&self.path, &self.api.v1, &self.api.v2) {
+        let api = self.api;
+        let rc = match (&mut self.path, &api.v1, &api.v2) {
             (Path::V1 { .. }, Ok(v1), _) => (v1.video_play)(frame.data.as_ptr().cast(), size, micros_now()),
-            (Path::V2 { loaded, .. }, _, Ok(v2)) => {
-                let pts = i64::try_from(loaded.elapsed().as_millis()).unwrap_or(i64::MAX);
-                (v2.video_play)(frame.data.as_ptr().cast(), size, pts)
+            (Path::V2(state), _, Ok(v2)) => {
+                // HDR follows the header: NVIDIA streams Main 10 only for HDR.
+                if state.h265 && frame.keyframe {
+                    if let Some(depth) = headers::h265_bit_depth(&frame.data) {
+                        let hdr = depth >= 10;
+                        if state.hdr != Some(hdr) {
+                            if hdr {
+                                let mut metadata = HdrMetadata::default();
+                                let from_stream = headers::h265_hdr_sei(&frame.data, &mut metadata);
+                                eprintln!("ndl: HDR stream ({depth}-bit), metadata {}", if from_stream { "from its SEI" } else { "assumed (no SEI)" });
+                                set_hdr_info(v2, &metadata);
+                            }
+                            crate::hdr_on_screen(hdr);
+                            state.hdr = Some(hdr);
+                        }
+                    }
+                }
+                match state.pacer.as_ref().and_then(|pacer| pacer.send.as_ref()) {
+                    Some(send) => {
+                        let paced = Paced { data: Arc::clone(&frame.data), timestamp: frame.timestamp, clock_rate: frame.clock_rate_hz, arrived: Instant::now() };
+                        if send.send(paced).is_err() {
+                            return Err("NDL pacer stopped".into());
+                        }
+                        i32::from(self.counts.refused_since_asked.swap(false, Ordering::Relaxed))
+                    }
+                    None => play_v2(api, v2, state.loaded, &frame.data),
+                }
             }
             _ => return Err("NDL API gone".into()),
         };
-        if rc != 0 && self.rejected % 60 == 0 {
-            eprintln!("ndl: frame refused ({rc}): {}", self.api.error());
-        }
         self.fed += 1;
         self.report();
         if rc == 0 {
             Ok(Decoded::Accepted)
         } else {
             // A refused access unit has never been seen to mean a dead decoder; the pipeline
-            // requests a keyframe for the broken chain.
-            self.rejected += 1;
+            // requests a keyframe for the broken chain. The pacer counts its own refusals.
+            if !matches!(&self.path, Path::V2(state) if state.pacer.is_some()) {
+                if self.rejected % 60 == 0 {
+                    eprintln!("ndl: frame refused ({rc}): {}", api.error());
+                }
+                self.rejected += 1;
+            }
             Ok(Decoded::Skipped)
         }
     }
@@ -316,18 +519,28 @@ impl VideoDecoder for NdlDecoder {
         match &self.path {
             Path::V1 { done_at_open } => DONE.load(Ordering::Relaxed) - done_at_open,
             // No callback per frame: what went in, less what the TV still holds.
-            Path::V2 { held, .. } => (self.fed - self.rejected).saturating_sub(u64::try_from(*held).unwrap_or(0)),
+            Path::V2(state) => {
+                let gone = self.rejected + self.counts.rejected.load(Ordering::Relaxed) + self.counts.queued.load(Ordering::Relaxed);
+                self.fed.saturating_sub(gone).saturating_sub(u64::try_from(state.held).unwrap_or(0))
+            }
         }
     }
 }
 
 impl Drop for NdlDecoder {
     fn drop(&mut self) {
-        match (&self.path, &self.api.v1, &self.api.v2) {
+        match (&mut self.path, &self.api.v1, &self.api.v2) {
             (Path::V1 { .. }, Ok(v1), _) => {
                 (v1.video_close)();
             }
-            (Path::V2 { .. }, _, Ok(v2)) => {
+            (Path::V2(state), _, Ok(v2)) => {
+                // The pacer plays its last frames and stops once its queue's sender is gone.
+                if let Some(pacer) = state.pacer.as_mut() {
+                    pacer.send = None;
+                    if let Some(thread) = pacer.thread.take() {
+                        let _ = thread.join();
+                    }
+                }
                 (v2.media_unload)();
             }
             _ => {}

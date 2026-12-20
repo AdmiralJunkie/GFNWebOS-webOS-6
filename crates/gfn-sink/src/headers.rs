@@ -237,7 +237,99 @@ fn h264_sps(bits: &mut Bits) -> Option<String> {
     Some(text)
 }
 
-fn h265_sps(bits: &mut Bits) -> Option<String> {
+/// The bit depth of the H.265 sequence parameter set in an Annex B access unit: 10 when NVIDIA
+/// streams HDR (Main 10), 8 otherwise.
+pub fn h265_bit_depth(access_unit: &[u8]) -> Option<u32> {
+    let nal = nal_units(access_unit).find(|nal| nal.len() > 2 && (nal[0] >> 1) & 0x3f == 33)?;
+    let rbsp = unescape(&nal[2..]);
+    h265_sps_head(&mut Bits::new(&rbsp)).map(|head| head.depth)
+}
+
+/// HDR10 static metadata, in the units of the H.265 SEI messages: primaries and white point in
+/// 0.00002, mastering luminance in 0.0001 cd/m², content light levels in cd/m². Primaries are in
+/// the SEI's order (green, blue, red), x then y each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HdrMetadata {
+    pub primaries: [u16; 6],
+    pub white_point: [u16; 2],
+    pub max_luminance: u32,
+    pub min_luminance: u32,
+    pub max_content_light: u16,
+    pub max_average_light: u16,
+}
+
+impl Default for HdrMetadata {
+    /// BT.2020 primaries, D65 white, a 1000-nit mastering display: the usual HDR10 game stream.
+    fn default() -> Self {
+        Self {
+            primaries: [8500, 39850, 6550, 2300, 35400, 14600],
+            white_point: [15635, 16450],
+            max_luminance: 1000 * 10_000,
+            min_luminance: 50,
+            max_content_light: 1000,
+            max_average_light: 400,
+        }
+    }
+}
+
+/// Fills `metadata` from the mastering display (137) and content light level (144) SEI messages
+/// of an H.265 access unit. Returns whether either was found.
+pub fn h265_hdr_sei(access_unit: &[u8], metadata: &mut HdrMetadata) -> bool {
+    let mut found = false;
+    for nal in nal_units(access_unit).filter(|nal| nal.len() > 2 && (nal[0] >> 1) & 0x3f == 39) {
+        let rbsp = unescape(&nal[2..]);
+        let mut at = 0;
+        let read_number = |at: &mut usize| {
+            let mut value = 0usize;
+            while *at < rbsp.len() {
+                let byte = rbsp[*at];
+                *at += 1;
+                value += usize::from(byte);
+                if byte != 0xff {
+                    return Some(value);
+                }
+            }
+            None
+        };
+        while at + 2 < rbsp.len() {
+            let (Some(kind), Some(size)) = (read_number(&mut at), read_number(&mut at)) else { break };
+            let Some(payload) = rbsp.get(at..at + size) else { break };
+            let u16_at = |i: usize| u16::from_be_bytes([payload[i], payload[i + 1]]);
+            let u32_at = |i: usize| u32::from_be_bytes([payload[i], payload[i + 1], payload[i + 2], payload[i + 3]]);
+            match kind {
+                137 if size >= 24 => {
+                    for (i, value) in metadata.primaries.iter_mut().enumerate() {
+                        *value = u16_at(2 * i);
+                    }
+                    metadata.white_point = [u16_at(12), u16_at(14)];
+                    metadata.max_luminance = u32_at(16);
+                    metadata.min_luminance = u32_at(20);
+                    found = true;
+                }
+                144 if size >= 4 => {
+                    metadata.max_content_light = u16_at(0);
+                    metadata.max_average_light = u16_at(2);
+                    found = true;
+                }
+                _ => {}
+            }
+            at += size;
+        }
+    }
+    found
+}
+
+struct H265SpsHead {
+    profile: u32,
+    level: u32,
+    width: u32,
+    height: u32,
+    depth: u32,
+    sub_layers: usize,
+}
+
+/// The H.265 SPS up to its bit depth; `bits` is left just after `bit_depth_chroma_minus8`.
+fn h265_sps_head(bits: &mut Bits) -> Option<H265SpsHead> {
     bits.u(4)?;
     let sub_layers = bits.u(3)? as usize;
     bits.flag()?;
@@ -274,6 +366,11 @@ fn h265_sps(bits: &mut Bits) -> Option<String> {
     }
     let depth = bits.ue()? + 8;
     bits.ue()?;
+    Some(H265SpsHead { profile, level, width, height, depth, sub_layers })
+}
+
+fn h265_sps(bits: &mut Bits) -> Option<String> {
+    let H265SpsHead { profile, level, width, height, depth, sub_layers } = h265_sps_head(bits)?;
     bits.ue()?;
     let all_layers = bits.flag()?;
     let mut text = format!("H.265 SPS profile={profile} level={level} {width}x{height} {depth}-bit");
@@ -361,12 +458,36 @@ mod tests {
         w.u(1, 1);
         let text = describe(true, &annex_b(&[0x42, 0x01], &w.bytes())).unwrap();
         assert_eq!(text, "H.265 SPS profile=2 level=153 3840x2160 10-bit [layer 0] max-dec-pic-buffering=1 max-num-reorder-pics=0 max-latency-increase-plus1=0");
+        assert_eq!(h265_bit_depth(&annex_b(&[0x42, 0x01], &w.bytes())), Some(10));
     }
 
     #[test]
     fn emulation_prevention_bytes_are_taken_out() {
         assert_eq!(unescape(&[0, 0, 3, 1, 0, 0, 3, 0]), [0, 0, 1, 0, 0, 0]);
         assert_eq!(unescape(&[1, 3, 0, 3]), [1, 3, 0, 3]);
+    }
+
+    #[test]
+    fn hdr_sei_messages_are_read() {
+        // Mastering display (137, 24 bytes) then content light level (144, 4 bytes).
+        let mut payload = vec![0x4e, 0x01, 137, 24];
+        for value in [13250u16, 34500, 7500, 3000, 34000, 16000, 15635, 16450] {
+            payload.extend(value.to_be_bytes());
+        }
+        payload.extend(10_000_000u32.to_be_bytes());
+        payload.extend(50u32.to_be_bytes());
+        payload.extend([144, 4]);
+        payload.extend(1000u16.to_be_bytes());
+        payload.extend(400u16.to_be_bytes());
+        payload.push(0x80);
+        let mut unit = vec![0, 0, 0, 1];
+        unit.extend(payload);
+        let mut metadata = HdrMetadata::default();
+        assert!(h265_hdr_sei(&unit, &mut metadata));
+        assert_eq!(metadata.primaries, [13250, 34500, 7500, 3000, 34000, 16000]);
+        assert_eq!(metadata.white_point, [15635, 16450]);
+        assert_eq!((metadata.max_luminance, metadata.min_luminance), (10_000_000, 50));
+        assert_eq!((metadata.max_content_light, metadata.max_average_light), (1000, 400));
     }
 
     #[test]
