@@ -133,6 +133,8 @@ struct SessionState {
     /// The last HDR callback's value: the callback comes with every few frames, and only a
     /// change is worth a line in the log.
     hdr_logged: Option<i64>,
+    /// Callbacks whose bytes are not text, logged once each: on webOS 26 one comes every second.
+    binary_logged: Vec<c_int>,
 }
 
 static SESSION: Mutex<Option<SessionState>> = Mutex::new(None);
@@ -405,8 +407,14 @@ fn picture_size(info: &str) -> Option<(u32, u32)> {
 fn on_pipeline_event(epoch: c_uint, raw_kind: c_int, num: i64, message: &str) {
     let kind = webos4_kind(raw_kind, webos5_numbering());
     let mut session = lock_session();
-    let hdr_seen = session.as_ref().filter(|s| s.epoch == epoch).and_then(|s| s.hdr_logged);
-    if should_log(kind, num, hdr_seen) {
+    let current = session.as_mut().filter(|s| s.epoch == epoch);
+    let hdr_seen = current.as_ref().and_then(|s| s.hdr_logged);
+    let binary = !is_text(message);
+    let binary_seen = binary && current.as_ref().is_some_and(|s| s.binary_logged.contains(&kind));
+    if let Some(state) = current.filter(|_| binary && !binary_seen) {
+        state.binary_logged.push(kind);
+    }
+    if should_log(kind, num, hdr_seen) && !binary_seen {
         // The type as the TV sent it, and as read when that differs.
         let read = if kind == raw_kind { String::new() } else { format!(" (webOS 4 type {kind})") };
         eprintln!("starfish: event epoch={epoch} type={raw_kind}{read} num={num} {}", printable(message));
@@ -465,11 +473,15 @@ fn should_log(kind: c_int, num: i64, hdr_seen: Option<i64>) -> bool {
 
 /// The message as text for the log: some callbacks carry bytes that are not text.
 fn printable(message: &str) -> Cow<'_, str> {
-    if message.chars().all(|c| !c.is_control() && c != char::REPLACEMENT_CHARACTER) {
+    if is_text(message) {
         Cow::Borrowed(message)
     } else {
         Cow::Owned(format!("({} bytes, not text)", message.len()))
     }
+}
+
+fn is_text(message: &str) -> bool {
+    message.chars().all(|c| !c.is_control() && c != char::REPLACEMENT_CHARACTER)
 }
 
 /// Called by `native/starfish.c` on a libplayerAPIs thread.
