@@ -234,6 +234,7 @@ mod linux {
     use crate::rumble::{self, Command};
 
     const EV_SYN: u16 = 0x00;
+    const SYN_DROPPED: u16 = 3;
     const EV_KEY: u16 = 0x01;
     const EV_ABS: u16 = 0x03;
     const EV_FF: u16 = 0x15;
@@ -272,6 +273,13 @@ mod linux {
         hat: (i32, i32),
         /// Whether the kernel stamps its events with the monotonic clock, as `Instant` counts.
         monotonic: bool,
+        /// Mapped keys held down, as the game was told.
+        pressed: HashSet<u16>,
+        /// Events were lost (`SYN_DROPPED`): what follows up to the next report is incomplete, and
+        /// the state is read again then.
+        dropped: bool,
+        /// How many times events were lost, for the log.
+        drops: u32,
     }
 
     impl Drop for Pad {
@@ -418,7 +426,8 @@ mod linux {
             layout.name, keys, abs, ranges
         );
         let target = rumble_node(node, fd);
-        Some((Pad { id, fd, node: node.to_owned(), layout, ranges, hat: (0, 0), monotonic }, target))
+        let pad = Pad { id, fd, node: node.to_owned(), layout, ranges, hat: (0, 0), monotonic, pressed: HashSet::new(), dropped: false, drops: 0 };
+        Some((pad, target))
     }
 
     /// Reads what is queued; false once the device is gone.
@@ -435,9 +444,54 @@ mod linux {
             }
             for event in &events[..read as usize / SIZE] {
                 let at = taken_in(&event.time, pad.monotonic);
+                if event.type_ == EV_SYN && event.code == SYN_DROPPED {
+                    pad.dropped = true;
+                    continue;
+                }
+                if pad.dropped {
+                    // Until the next report the events are a partial picture: the state is read
+                    // whole instead, so a lost release cannot leave a button held.
+                    if event.type_ == EV_SYN && event.code == SYN_REPORT {
+                        pad.dropped = false;
+                        resync(pad, at, sender);
+                    }
+                    continue;
+                }
                 translate(pad, event.type_, event.code, event.value, at, sender);
             }
         }
+    }
+
+    /// After lost events: tells the game what the controller holds now, from the kernel's state.
+    fn resync(pad: &mut Pad, at: Instant, sender: &Sender<PadEvent>) {
+        pad.drops += 1;
+        if pad.drops.is_power_of_two() {
+            eprintln!("evdev: {} lost events ({} times), state read again", pad.node, pad.drops);
+        }
+        let held: HashSet<u16> = key_state(pad.fd).into_iter().collect();
+        let mapped: Vec<u16> = pad.layout.buttons.keys().chain(pad.layout.trigger_buttons.keys()).copied().collect();
+        for code in mapped {
+            let down = held.contains(&code);
+            if down != pad.pressed.contains(&code) {
+                translate(pad, EV_KEY, code, i32::from(down), at, sender);
+            }
+        }
+        let axes: Vec<u16> = pad.layout.axes.keys().copied().collect();
+        for code in axes {
+            let mut info: libc::input_absinfo = unsafe { std::mem::zeroed() };
+            if unsafe { libc::ioctl(pad.fd, eviocgabs(code) as _, &mut info) } >= 0 {
+                translate(pad, EV_ABS, code, info.value, at, sender);
+            }
+        }
+    }
+
+    /// The keys held down now, from the kernel.
+    fn key_state(fd: i32) -> Vec<u16> {
+        let mut buffer = vec![0_u8; KEY_MAX / 8 + 1];
+        if unsafe { libc::ioctl(fd, ioc_read(0x18, buffer.len()) as _, buffer.as_mut_ptr()) } < 0 {
+            return Vec::new();
+        }
+        (0..buffer.len() * 8).filter(|&bit| buffer[bit / 8] & (1 << (bit % 8)) != 0).map(|bit| bit as u16).collect()
     }
 
     /// When the kernel took an event in, from its timestamp. A stamp more than a second old (the
@@ -464,6 +518,11 @@ mod linux {
             EV_KEY => {
                 if value == 2 {
                     return;
+                }
+                if value != 0 {
+                    pad.pressed.insert(code);
+                } else {
+                    pad.pressed.remove(&code);
                 }
                 if let Some(&button) = pad.layout.buttons.get(&code) {
                     let _ = sender.send(PadEvent::Button { id, button, pressed: value != 0, at });
