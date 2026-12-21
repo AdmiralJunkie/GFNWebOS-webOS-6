@@ -146,6 +146,7 @@ struct Stats {
     max_feed_us: u128,
     max_gap_us: u128,
     last_feed: Option<Instant>,
+    sizes: crate::repeats::FrameSizes,
 }
 
 impl Stats {
@@ -163,6 +164,7 @@ impl Stats {
             max_feed_us: 0,
             max_gap_us: 0,
             last_feed: None,
+            sizes: crate::repeats::FrameSizes::default(),
         }
     }
 
@@ -171,10 +173,11 @@ impl Stats {
             return;
         }
         eprintln!(
-            "starfish: fed={} presented={} buffer-full-drops={} plane-lag avg={}ms min={}ms max={}ms sink-displayed={} sink-dropped={} max-feed={}us max-gap={}us",
+            "starfish: fed={} presented={} buffer-full-drops={} {} plane-lag avg={}ms min={}ms max={}ms sink-displayed={} sink-dropped={} max-feed={}us max-gap={}us",
             self.fed,
             presented,
             self.full,
+            self.sizes.take(),
             self.lag_sum / self.lag_samples.max(1),
             if self.lag_samples > 0 { self.lag_min } else { 0 },
             self.lag_max,
@@ -226,6 +229,7 @@ impl VideoDecoder for StarfishDecoder {
         let result = self.video.feed(&frame.data, pts);
         self.stats.max_feed_us = self.stats.max_feed_us.max(started.elapsed().as_micros());
         self.stats.fed += 1;
+        self.stats.sizes.record(frame.data.len());
         if result == FeedResult::BufferFull {
             self.stats.full += 1;
         }

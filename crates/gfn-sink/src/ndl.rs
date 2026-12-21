@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 use opennow_streamer_platform_webos::{EncodedFrame, MediaStreamConfig, MediaVideoCodec};
 
 use crate::headers::{self, HdrMetadata};
+use crate::repeats::FrameSizes;
 use crate::{Decoded, VideoDecoder};
 
 const LIBRARY: &CStr = c"libNDL_directmedia.so.1";
@@ -326,6 +327,7 @@ pub struct NdlDecoder {
     since: Instant,
     lag_window: (Instant, i64, i64),
     counts: Arc<Counts>,
+    sizes: FrameSizes,
 }
 
 impl NdlDecoder {
@@ -377,7 +379,7 @@ impl NdlDecoder {
             }
             (Err(missing), other) => return Err(format!("{missing}; API v1 plays H.264 only, not {}", other.label())),
         };
-        Ok(Self { api, path, fed: 0, rejected: 0, since: Instant::now(), lag_window: (Instant::now(), 0, 0), counts })
+        Ok(Self { api, path, fed: 0, rejected: 0, since: Instant::now(), lag_window: (Instant::now(), 0, 0), counts, sizes: FrameSizes::default() })
     }
 
     /// API v2: the frames the TV holds, times a frame's length, as ss4s estimates the latency.
@@ -406,11 +408,12 @@ impl NdlDecoder {
             crate::set_display_lag_ms(Some(average));
             if self.lag_window.2 % 5 == 4 {
                 eprintln!(
-                    "ndl: fed={} rejected={} held={held} queued={} late={} buffer-lag avg={average}ms",
+                    "ndl: fed={} rejected={} held={held} queued={} late={} {} buffer-lag avg={average}ms",
                     self.fed,
                     self.rejected + self.counts.rejected.load(Ordering::Relaxed),
                     self.counts.queued.load(Ordering::Relaxed),
                     self.counts.late.load(Ordering::Relaxed),
+                    self.sizes.take(),
                 );
             }
             self.lag_window.2 += 1;
@@ -437,10 +440,11 @@ impl NdlDecoder {
         if self.since.elapsed() >= Duration::from_secs(5) {
             let (sum, count) = (self.lag_window.1, self.lag_window.2);
             eprintln!(
-                "ndl: fed={} done={} rejected={} callback-lag avg={}ms min={}ms max={}ms",
+                "ndl: fed={} done={} rejected={} {} callback-lag avg={}ms min={}ms max={}ms",
                 self.fed,
                 self.presented_frames(),
                 self.rejected,
+                self.sizes.take(),
                 sum / count.max(1) / 1000,
                 if count > 0 { LAG_MIN_US.swap(i64::MAX, Ordering::Relaxed) / 1000 } else { 0 },
                 LAG_MAX_US.swap(0, Ordering::Relaxed) / 1000,
@@ -499,6 +503,7 @@ impl VideoDecoder for NdlDecoder {
             _ => return Err("NDL API gone".into()),
         };
         self.fed += 1;
+        self.sizes.record(frame.data.len());
         self.report();
         if rc == 0 {
             Ok(Decoded::Accepted)

@@ -6845,7 +6845,9 @@ fn run_nvst_webrtc_bundle(
                 None
             };
             hole_punch_pings += 1;
-            if hole_punch_pings == 1 || hole_punch_pings % 50 == 0 {
+            // gfn-webos: enough to see the connection being kept; every 50th for the whole stream was a
+            // tenth of the log.
+            if matches!(hole_punch_pings, 1 | 50 | 100) {
                 eprintln!(
                     "NVST hole-punch ping={hole_punch_pings} dest={bundle_peer} iceBurst={} iceBytes={ice_bytes} nattBytes={} credentials=redacted",
                     if dtls_ready { 0 } else { 3 },

@@ -14,6 +14,8 @@ mod headers;
 pub mod ndl;
 #[cfg_attr(not(all(target_os = "linux", target_arch = "arm")), allow(dead_code))]
 mod refresh;
+#[cfg_attr(not(all(target_os = "linux", target_arch = "arm")), allow(dead_code))]
+mod repeats;
 mod video;
 #[cfg(feature = "sim-video")]
 pub mod sim;
