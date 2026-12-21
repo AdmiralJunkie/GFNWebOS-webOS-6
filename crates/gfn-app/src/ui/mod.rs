@@ -382,6 +382,7 @@ impl App {
                     server: "eu-netherlands-north".into(),
                     gpu: "L40G".into(),
                     hdr: true,
+                    ten_bit: false,
                 });
                 self.stats = Some(Stats {
                     fps: Some(59.8),
@@ -1047,7 +1048,7 @@ impl App {
             return;
         };
         // A game without HDR gets a 10-bit SDR stream if HDR is asked for, which some TVs show as
-        // garbage (found by BelkaDev on a CineBeam Q).
+        // garbage (found by BelkaDev on a CineBeam Q); one is asked for only if chosen in Settings.
         let mut settings = self.stream_settings.clone();
         if settings.hdr && !variant.hdr {
             settings.hdr = false;
@@ -1691,7 +1692,7 @@ impl SettingRow {
             Self::FrameRate => tr!("Frames per second. 120 fps shows the picture sooner, even on a 60 Hz TV. Only what your TV can play at this resolution is offered; the membership and the game can lower it.", "La fluidez de la imagen. 120 fps muestra la imagen antes, incluso en una TV de 60 Hz. Solo se ofrece lo que tu TV puede reproducir en esta resolución; la membresía y el juego pueden bajarlo."),
             Self::Bitrate => tr!("The most data the stream may use. Higher is sharper but needs a steadier network: above 50 Mbps needs strong 5 GHz Wi-Fi or a cable, and on weak Wi-Fi 20 Mbps or less avoids stutter.", "El máximo de datos que puede usar la transmisión. Más alto se ve más nítido, pero necesita una red más estable: por encima de 50 Mbps hace falta Wi-Fi de 5 GHz fuerte o un cable, y con Wi-Fi débil 20 Mbps o menos evita tirones."),
             Self::Codec => tr!("H.265 responds fastest on LG TVs and is the only one with HDR. With H.264 or AV1 the TV shows each picture later, about 120 ms instead of 50; AV1 is sharper at the same bitrate, which helps on a slow connection. 4K needs H.265 or AV1. If a stream does not start, choose another.", "H.265 responde más rápido en las TV LG y es el único con HDR. Con H.264 o AV1 la TV muestra cada imagen más tarde, unos 120 ms en lugar de 50; AV1 se ve más nítido con el mismo bitrate, lo que ayuda con una conexión lenta. 4K necesita H.265 o AV1. Si un juego no inicia, prueba con otro."),
-            Self::Hdr => tr!("Streams HDR10 when the game and your membership support it, and needs H.265 (turning it on selects it). Experimental on this TV.", "Transmite en HDR10 cuando el juego y tu membresía lo admiten. Necesita H.265 (al activarlo se elige solo). Experimental en esta TV."),
+            Self::Hdr => tr!("Streams HDR10 when the game and your membership support it. 10-bit colour smooths skies and dark scenes in games without HDR, but some TVs show a broken picture with it. Both need H.265.", "Transmite en HDR10 cuando el juego y tu membresía lo admiten. El color de 10 bits suaviza cielos y escenas oscuras en juegos sin HDR, pero algunas TV muestran mal la imagen. Ambos necesitan H.265."),
             // Per choice: see player_help.
             Self::Player => "",
             Self::Region => tr!("The data centre to play from, kept for each provider. Automatic lets the service choose; a nearer one responds faster.", "El centro de datos desde donde juegas, guardado por proveedor. En Automático elige el servicio; uno más cercano responde más rápido."),
@@ -1898,7 +1899,13 @@ impl App {
                 .iter()
                 .find(|(value, _)| *value == s.codec)
                 .map_or_else(|| s.codec.clone(), |(_, label)| (*label).to_owned()),
-            SettingRow::Hdr => (if s.hdr { tr!("On", "Activado") } else { tr!("Off", "Desactivado") }).to_owned(),
+            SettingRow::Hdr => match (s.hdr, s.ten_bit) {
+                (false, false) => tr!("Off", "Desactivado"),
+                (false, true) => tr!("Off, 10-bit colour", "Desactivado, 10 bits"),
+                (true, false) => tr!("On", "Activado"),
+                (true, true) => tr!("On, 10-bit always", "Activado, siempre 10 bits"),
+            }
+            .to_owned(),
             SettingRow::Player => player_label(&s.player).to_owned(),
             SettingRow::Region => {
                 let chosen = self.provider_id().map(|idp| s.region(&idp).to_owned()).unwrap_or_default();
@@ -1935,10 +1942,12 @@ impl App {
                 let values = settings::codecs();
                 s.codec = next(&values, s.codec.as_str(), forward, wrap).to_owned();
                 s.hdr &= s.codec == "h265";
+                s.ten_bit &= s.codec == "h265";
             }
             SettingRow::Hdr => {
-                s.hdr = next(&[false, true], s.hdr, forward, wrap);
-                if s.hdr {
+                let choices = [(false, false), (false, true), (true, false), (true, true)];
+                (s.hdr, s.ten_bit) = next(&choices, (s.hdr, s.ten_bit), forward, wrap);
+                if s.hdr || s.ten_bit {
                     s.codec = "h265".into();
                 }
             }
@@ -2231,6 +2240,8 @@ fn stats_rows(profile: Option<&Profile>, stats: Option<&Stats>) -> Vec<(&'static
         }
         if profile.hdr {
             stream.push_str(" · HDR");
+        } else if profile.ten_bit {
+            stream.push_str(" · 10-bit");
         }
         rows.push((tr!("Stream", "Video"), stream, false));
         let server = [profile.server.as_str(), profile.gpu.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>();

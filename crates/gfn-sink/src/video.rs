@@ -217,6 +217,7 @@ fn run(
 ) {
     let codec = config.codec.label();
     let mut started = false;
+    let mut first = true;
     let mut decoder = Some(decoder);
     let mut last_reopen: Option<Instant> = None;
     // Since when the decoder has been needed but missing, and the error that took it away.
@@ -325,6 +326,11 @@ fn run(
                     Decoded::Stuck => shared.request_keyframe(&frame.mid, "no picture shown"),
                     Decoded::Stale => shared.request_keyframe(&frame.mid, "picture refresh"),
                     _ => {}
+                }
+                // Every thread of the stream is up once a frame has come this far.
+                if std::mem::take(&mut first) && crate::ON_TV {
+                    #[cfg(unix)]
+                    crate::priority::raise();
                 }
                 let _ = shared.feedback.send(MediaFeedback::VideoFrameAccepted {
                     frame_index: frame.frame_index,

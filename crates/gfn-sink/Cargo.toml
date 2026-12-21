@@ -18,5 +18,5 @@ opus = "0.3.1"
 audiopus_sys = { version = "0.2.2", features = ["static"] }
 openh264 = { version = "0.9.8", default-features = false, features = ["source"], optional = true }
 
-[target.'cfg(all(target_os = "linux", target_arch = "arm"))'.dependencies]
+[target.'cfg(unix)'.dependencies]
 gfn-starfish = { path = "../gfn-starfish" }

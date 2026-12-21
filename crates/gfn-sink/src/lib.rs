@@ -16,6 +16,8 @@ pub mod ndl;
 mod refresh;
 #[cfg_attr(not(all(target_os = "linux", target_arch = "arm")), allow(dead_code))]
 mod repeats;
+#[cfg(unix)]
+mod priority;
 mod video;
 #[cfg(feature = "sim-video")]
 pub mod sim;
@@ -86,6 +88,21 @@ pub fn set_ndl(smoothing: Option<u32>) {
 /// `Some(frames held back)` when the next stream plays through NDL.
 pub fn ndl() -> Option<u32> {
     u32::try_from(NDL.load(Ordering::Relaxed)).ok()
+}
+
+const ON_TV: bool = cfg!(all(target_os = "linux", target_arch = "arm"));
+
+/// Whether the next stream was asked for in HDR. NVIDIA doesn't always say what it settled on, and a
+/// 10-bit stream is either HDR or, where HDR wasn't asked for, SDR with finer gradients.
+static HDR_ASKED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_hdr_asked(asked: bool) {
+    HDR_ASKED.store(asked, Ordering::Relaxed);
+}
+
+#[cfg_attr(not(all(target_os = "linux", target_arch = "arm")), allow(dead_code))]
+pub(crate) fn hdr_asked() -> bool {
+    HDR_ASKED.load(Ordering::Relaxed)
 }
 
 static HDR_LISTENER: std::sync::Mutex<Option<fn(bool)>> = std::sync::Mutex::new(None);

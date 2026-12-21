@@ -71,6 +71,7 @@ pub struct Profile {
     pub server: String,
     pub gpu: String,
     pub hdr: bool,
+    pub ten_bit: bool,
 }
 
 impl Profile {
@@ -95,6 +96,7 @@ impl Profile {
             server,
             gpu: text(&session["gpuType"]),
             hdr: negotiated["enableHdr"].as_bool().unwrap_or(false),
+            ten_bit: negotiated["colorQuality"].as_str().is_some_and(|color| color.starts_with("10bit")),
         }
     }
 }
@@ -225,6 +227,7 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
     let mut capabilities = ready["capabilities"].clone();
     capabilities["nativeHdrSupported"] = json!(launch.settings.hdr);
     gfn_sink::set_ndl(launch.settings.ndl_smoothing());
+    gfn_sink::set_hdr_asked(launch.settings.hdr);
 
     for (key, value) in launch.settings.core_settings() {
         call("settings.set", json!({"key": key, "value": value}), 10)?;
@@ -679,6 +682,7 @@ mod tests {
                 server: "eu-netherlands-north".into(),
                 gpu: "L40G".into(),
                 hdr: false,
+                ten_bit: false,
             }
         );
     }

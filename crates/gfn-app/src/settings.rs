@@ -144,6 +144,9 @@ pub struct StreamSettings {
     pub codec: String,
     /// HDR10, which needs H.265; turning it on picks H.265.
     pub hdr: bool,
+    /// 10-bit colour in games that don't stream in HDR (HDR always has it). Needs H.265 too. Off by
+    /// default: some TVs show such a picture as garbage.
+    pub ten_bit: bool,
     /// One of [`PLAYERS`].
     pub player: String,
     /// Provider `idpId` to the address of the region to play from; empty or missing is automatic.
@@ -177,6 +180,7 @@ impl Default for StreamSettings {
             max_bitrate_mbps,
             codec: codec.into(),
             hdr: false,
+            ten_bit: false,
             // NDL on the TV: Starfish takes over if NDL will not open.
             player: if TV { "ndl" } else { "starfish" }.into(),
             regions: BTreeMap::new(),
@@ -213,6 +217,7 @@ impl StreamSettings {
             settings.codec = codec.to_owned();
         }
         settings.hdr = stored["hdr"].as_bool().unwrap_or(false) && settings.codec == "h265";
+        settings.ten_bit = stored["tenBit"].as_bool().unwrap_or(false) && settings.codec == "h265";
         if let Some(player) = stored["player"].as_str().filter(|p| TV && PLAYERS.contains(p)) {
             settings.player = player.to_owned();
         }
@@ -298,6 +303,7 @@ impl StreamSettings {
             "maxBitrateMbps": self.max_bitrate_mbps,
             "codec": self.codec,
             "hdr": self.hdr,
+            "tenBit": self.ten_bit,
             "player": self.player,
             "regions": self.regions,
             "bigPicture": self.big_picture,
@@ -309,19 +315,21 @@ impl StreamSettings {
 
     /// `(key, value)` pairs for the core's `settings.set`.
     pub fn core_settings(&self) -> Vec<(&'static str, Value)> {
-        // The core resolves an HDR session to 10-bit itself; the stored color mode stays 8-bit so an
-        // H.264 choice is never refused for it. Color goes first: the core rejects a codec the
-        // saved color mode cannot use.
+        // The core resolves an HDR session to 10-bit itself, so the color mode is 10-bit only for
+        // 10-bit SDR, which needs H.265; an H.264 choice is then never refused for it. Color goes
+        // first: the core rejects a codec the saved color mode cannot use.
+        let ten_bit_sdr = self.ten_bit && !self.hdr && self.codec == "h265";
         vec![
-            ("colorQuality", json!("8bit_420")),
+            ("colorQuality", json!(if ten_bit_sdr { "10bit_420" } else { "8bit_420" })),
             ("resolution", json!(self.resolution)),
             ("fps", json!(self.fps)),
             ("maxBitrateMbps", json!(self.max_bitrate_mbps)),
             ("codec", json!(self.codec)),
             ("enableHdr", json!(self.hdr)),
             // CloudMatch accepts HDR from a "Linux" client but never turns it on in the cloud PC;
-            // presenting as Windows (a setting in our OpenNOW fork) gets a real HDR session.
-            ("reportedPlatform", json!(if self.hdr { "windows" } else { "auto" })),
+            // presenting as Windows (a setting in our OpenNOW fork) gets a real HDR session. NVIDIA
+            // offers 10-bit SDR to its Windows app too, so that goes the same way.
+            ("reportedPlatform", json!(if self.hdr || ten_bit_sdr { "windows" } else { "auto" })),
             // NVIDIA Reflex in the cloud PC, which the core asks for on its own only at 120 fps.
             ("enableReflex", json!(true)),
         ]
@@ -376,6 +384,7 @@ mod tests {
             max_bitrate_mbps: 40,
             codec: "h265".into(),
             hdr: true,
+            ten_bit: true,
             player: "starfish".into(),
             regions: BTreeMap::from([("dg".to_owned(), "https://bog.example/".to_owned())]),
             big_picture: false,
@@ -393,6 +402,22 @@ mod tests {
         assert_eq!((loaded.resolution.as_str(), loaded.fps), ("1920x1080", 60));
         assert_eq!(loaded.codec, StreamSettings::default().codec);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn ten_bit_color_is_asked_for_only_without_hdr_and_with_h265() {
+        let asked = |hdr, ten_bit, codec: &str| {
+            let settings = StreamSettings { hdr, ten_bit, codec: codec.into(), ..StreamSettings::default() };
+            let core = settings.core_settings();
+            let value = |key| core.iter().find(|(name, _)| *name == key).unwrap().1.as_str().unwrap().to_owned();
+            (value("colorQuality"), value("reportedPlatform"))
+        };
+        assert_eq!(asked(false, false, "h265"), ("8bit_420".into(), "auto".into()));
+        assert_eq!(asked(false, true, "h265"), ("10bit_420".into(), "windows".into()));
+        assert_eq!(asked(true, true, "h265"), ("8bit_420".into(), "windows".into()), "the core makes HDR 10-bit");
+        assert_eq!(asked(false, true, "h264"), ("8bit_420".into(), "auto".into()));
+        let first = StreamSettings::default().core_settings()[0].0;
+        assert_eq!(first, "colorQuality", "before the codec, which the core checks against it");
     }
 
     #[test]
