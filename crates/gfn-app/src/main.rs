@@ -342,6 +342,9 @@ fn run(args: &[String]) -> Result<(), String> {
         app.screenshot_after(std::time::Duration::from_secs_f64(delay), PathBuf::from(path));
     }
     let mut video = false;
+    // Whether the controllers may vibrate now, as last told to them.
+    let mut rumble_allowed = false;
+    let mut was_streaming = false;
 
     while !app.should_exit() {
         if quit.load(Ordering::Relaxed) {
@@ -433,6 +436,18 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             app.update(update, &mut input);
         }
+        if let Some(pads) = &pads {
+            // Only a stream on screen vibrates: not under its menu, not after it ended.
+            let allowed = app.stream_has_input();
+            if allowed != rumble_allowed {
+                rumble_allowed = allowed;
+                pads.hold_rumble(!allowed);
+            }
+            if was_streaming && !app.is_streaming() {
+                pads.report_rumble();
+            }
+        }
+        was_streaming = app.is_streaming();
         controller_use.streaming(app.is_streaming());
         if app.take_mouse_toggle() {
             input.set_mouse_mode(!input.mouse_mode());

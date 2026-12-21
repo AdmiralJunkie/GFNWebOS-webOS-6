@@ -56,6 +56,16 @@ impl Pads {
         let _ = self.rumble.send(Command::Set { id, strong, weak, duration });
     }
 
+    /// Keeps every controller still and drops what games ask for, or lets them vibrate again.
+    pub fn hold_rumble(&self, hold: bool) {
+        let _ = self.rumble.send(Command::Hold(hold));
+    }
+
+    /// Writes to the log what the controllers were asked to do since the last report.
+    pub fn report_rumble(&self) {
+        let _ = self.rumble.send(Command::Report);
+    }
+
     pub fn try_recv(&self) -> Option<PadEvent> {
         self.events.try_recv().ok()
     }
