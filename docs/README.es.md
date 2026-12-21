@@ -12,7 +12,7 @@ interfaz pensada para el control remoto y los mandos.
 [![CI](https://github.com/Maurxp/GFNwebOS/actions/workflows/ci.yml/badge.svg)](https://github.com/Maurxp/GFNwebOS/actions/workflows/ci.yml)
 [![Última versión](https://img.shields.io/github/v/release/Maurxp/GFNwebOS?label=versi%C3%B3n)](https://github.com/Maurxp/GFNwebOS/releases/latest)
 [![Licencia: GPL-3.0-or-later](https://img.shields.io/badge/licencia-GPL--3.0--or--later-blue)](../LICENSE)
-![Plataforma: LG webOS 4.x](https://img.shields.io/badge/plataforma-LG%20webOS%204.x-a50034)
+![Plataforma: LG webOS 4 o más nuevo](https://img.shields.io/badge/plataforma-LG%20webOS%204%2B-a50034)
 ![Escrito en Rust](https://img.shields.io/badge/escrito%20en-Rust-b7410e)
 
 [English](../README.md) · **Español**
@@ -140,6 +140,9 @@ con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus du
   resolución o de HDR a SDR, y cuando dejan de llegar cuadros. Las pérdidas cortas de paquetes se
   reparan sin pausas.
 - Si el internet se cae un momento, la app vuelve sola a la misma partida cuando es posible.
+- **Home pausa el juego**: fuera de pantalla se corta el sonido del juego y los mandos manejan los
+  menús de la TV. Si vuelves antes de un minuto, sigues jugando; después, la app retoma tu lugar sin
+  fila. Tras 10 minutos fuera, la sesión se cierra para no gastar tu tiempo de juego.
 
 ### Controles
 - **Mandos Bluetooth** emparejados desde la pantalla Controles de la app (algunos televisores LG, como el
@@ -153,7 +156,8 @@ con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus du
   biblioteca), azul para clic derecho. Las letras, números y símbolos del teclado en pantalla llegan
   al juego como pulsaciones de teclas, así que también los toman las casillas de códigos que solo
   leen teclas; las tildes y la ñ van como texto.
-- **Vibración** para mandos conectados por cable USB, con un interruptor en Ajustes.
+- **Vibración** para mandos conectados por cable USB, y en webOS 26 también por Bluetooth (mandos de
+  Xbox y tipo PlayStation), con un interruptor en Ajustes.
 - La TV no se suspende mientras se usa un mando.
 
 ### Idioma
@@ -176,22 +180,25 @@ con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus du
 
 ## Televisores compatibles
 
-GFNwebOS está hecho para **televisores LG con webOS 4.x** (modelos 2018–2019), instalado en modo
-desarrollador o en una TV con root. Es la única versión para la que está hecho y en la que se prueba.
+GFNwebOS funciona en **televisores LG con webOS 4 o más nuevo**, instalado en modo desarrollador o en
+una TV con root. Se prueba en dos televisores, con webOS 4.10 (2019) y webOS 26; el proyecto original
+jugó en webOS 4.5 y un usuario juega en webOS 23. Desde la 1.4.1 la app lee los mensajes del
+reproductor de video como los numeran webOS 5 y posteriores
+([notas técnicas](TECHNICAL-NOTES.md#webos-5-and-newer)).
 
-**En webOS 5 y versiones más nuevas, se está probando.** Un usuario juega en una TV con webOS 23, y
-desde la 1.4.1 la app lee los mensajes del reproductor de video como los numeran webOS 5 y posteriores
-([notas técnicas](TECHNICAL-NOTES.md#webos-5-and-newer)). Otros modelos aún pueden no abrir o no
-reproducir. Si la pruebas, ayuda un [reporte](https://github.com/Maurxp/GFNwebOS/issues) con el
-modelo y la versión de webOS, y el informe de Ajustes → General → Diagnóstico.
+Las versiones intermedias (webOS 5, 6, 22, 24 y 25) aún no se han probado y deberían funcionar, pero un
+modelo todavía podría no abrir o no reproducir. Si pruebas una, ayuda un
+[reporte](https://github.com/Maurxp/GFNwebOS/issues) con el modelo y la versión de webOS, y el informe
+de Ajustes → General → Diagnóstico.
 
 | Televisor | Placa | webOS | Estado |
 | --- | --- | --- | --- |
 | LG 65UM7400PDA (2019) | k5lp (Realtek) | 4.10.2 | ✅ TV de pruebas principal: inicio de sesión, biblioteca, streaming SDR y HDR, 4K60 y 1080p120, mandos, Wi-Fi |
 | LG OLED55C9PLA (2019) | O18 | 4.5 | ✅ Probado por el proyecto original, ver [notas técnicas](TECHNICAL-NOTES.md#tested-hardware) |
 | Otros modelos | | 4.x | ❔ Debería funcionar; se agradecen reportes |
+| LG 75NU855BPSA | RTD2875Q (Realtek) | webOS 26 (11.0.1) | ✅ Segunda TV de pruebas: streaming SDR y HDR, 4K60 y 1080p120, mandos Bluetooth con vibración |
 | Challenger LED43HWSMARTBT (no es LG) | | webOS 23 (8.4.9) | ⚠️ Reportado por un usuario con la 1.3.0: reproduce 1080p60 en H.265 y AV1 |
-| Otros modelos | | 5 o más nuevo | ❔ Desconocido |
+| Otros modelos | | 5 o más nuevo | ❔ Debería funcionar; se agradecen reportes |
 
 > [!NOTE]
 > Los televisores 2019 con **placa Realtek (k5lp, k3lp)**, como la serie UM7400, necesitan **root** y el
@@ -283,7 +290,7 @@ El núcleo de OpenNOW puede hacer esto, pero GFNwebOS aún no lo ofrece:
 - Micrófono y chat de voz; capturas y grabación.
 
 Las cuentas gratuitas funcionan, según reportó un usuario con cuentas de Digevo y NVIDIA; la mayoría
-de modelos de TV aún no se han probado. 4K y 120 fps se probaron en una sola TV
+de modelos de TV aún no se han probado. 4K y 120 fps se probaron solo en dos TV
 ([notas técnicas](TECHNICAL-NOTES.md#4k-and-120-fps)).
 Los reportes y pull requests son bienvenidos: ver [docs/CONTRIBUTING.md](CONTRIBUTING.md).
 

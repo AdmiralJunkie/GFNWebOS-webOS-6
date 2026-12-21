@@ -12,7 +12,7 @@ couch-friendly UI made for the remote and game controllers.
 [![CI](https://github.com/Maurxp/GFNwebOS/actions/workflows/ci.yml/badge.svg)](https://github.com/Maurxp/GFNwebOS/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/Maurxp/GFNwebOS?label=release)](https://github.com/Maurxp/GFNwebOS/releases/latest)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
-![Platform: LG webOS 4.x](https://img.shields.io/badge/platform-LG%20webOS%204.x-a50034)
+![Platform: LG webOS 4 and newer](https://img.shields.io/badge/platform-LG%20webOS%204%2B-a50034)
 ![Written in Rust](https://img.shields.io/badge/written%20in-Rust-b7410e)
 
 **English** · [Español](docs/README.es.md)
@@ -139,6 +139,9 @@ with sample data. Game names and artwork belong to their owners, see the
   resolution or from HDR to SDR, and when frames stop arriving. Short packet losses are repaired
   without a pause.
 - If the internet drops for a moment, the app goes back to the same game by itself when it can.
+- **Home pauses the game**: off screen the game's sound stops and the controllers work the TV's
+  menus. Back within a minute, you go on playing; later, the app takes your seat up again without a
+  queue. After 10 minutes away the session closes so it doesn't spend your playtime.
 
 ### Input
 - **Bluetooth controllers** paired from the app's Controllers screen (some LG TVs, such as the C9,
@@ -151,7 +154,8 @@ with sample data. Game names and artwork belong to their owners, see the
 - **Colour keys**: Red for stats, Green for the on-screen keyboard (or Play in the library), Blue for
   right-click. Letters, numbers and symbols from the on-screen keyboard reach the game as key
   presses, so code boxes that only read keys take them too; accents and ñ go as text.
-- **Vibration** for controllers plugged in by USB cable, with a switch in Settings.
+- **Vibration** for controllers plugged in by USB cable, and on webOS 26 also over Bluetooth (Xbox
+  and PlayStation-type controllers), with a switch in Settings.
 - The TV stays awake while a controller is in use.
 
 ### Language
@@ -174,22 +178,24 @@ with sample data. Game names and artwork belong to their owners, see the
 
 ## Supported TVs
 
-GFNwebOS is built for **LG TVs with webOS 4.x** (2018–2019 models), installed in Developer Mode or on
-a rooted TV. That is the only version it is made for and tested on.
+GFNwebOS runs on **LG TVs with webOS 4 and newer**, installed in Developer Mode or on a rooted TV. It
+is tested on two TVs, with webOS 4.10 (2019) and webOS 26; the upstream project played on webOS 4.5
+and a user plays on webOS 23. Since 1.4.1 the app reads the video pipeline's messages the way webOS 5
+and newer number them ([technical notes](docs/TECHNICAL-NOTES.md#webos-5-and-newer)).
 
-**On webOS 5 and newer, it is being tried.** A user plays on a webOS 23 TV, and since 1.4.1 the app
-reads the video pipeline's messages the way webOS 5 and newer number them
-([technical notes](docs/TECHNICAL-NOTES.md#webos-5-and-newer)). Other models may still not open or
-not play. If you try it, a [report](https://github.com/Maurxp/GFNwebOS/issues) with your TV's model
-and webOS version, and the report from Settings → General → Diagnostics, helps.
+The versions in between (webOS 5, 6, 22, 24 and 25) haven't been tried yet and should work, but a
+model may still not open or not play. If you try one, a
+[report](https://github.com/Maurxp/GFNwebOS/issues) with your TV's model and webOS version, and the
+report from Settings → General → Diagnostics, helps.
 
 | TV | Board | webOS | Status |
 | --- | --- | --- | --- |
 | LG 65UM7400PDA (2019) | k5lp (Realtek) | 4.10.2 | ✅ Main test TV: sign-in, library, streaming in SDR and HDR, 4K60 and 1080p120, controllers, Wi-Fi |
 | LG OLED55C9PLA (2019) | O18 | 4.5 | ✅ Tested by the upstream project, see [technical notes](docs/TECHNICAL-NOTES.md#tested-hardware) |
 | Other models | | 4.x | ❔ Should work; reports are welcome |
+| LG 75NU855BPSA | RTD2875Q (Realtek) | webOS 26 (11.0.1) | ✅ Second test TV: streaming in SDR and HDR, 4K60 and 1080p120, Bluetooth controllers with vibration |
 | Challenger LED43HWSMARTBT (not LG) | | webOS 23 (8.4.9) | ⚠️ Reported by a user with 1.3.0: plays 1080p60 in H.265 and AV1 |
-| Other models | | 5 or newer | ❔ Unknown |
+| Other models | | 5 or newer | ❔ Should work; reports are welcome |
 
 > [!NOTE]
 > 2019 TVs with a **Realtek board (k5lp, k3lp)**, such as the UM7400 series, need a **rooted TV** with
@@ -280,7 +286,7 @@ The OpenNOW core can do these, but GFNwebOS doesn't offer them yet:
 - Microphone and voice chat; screenshots and recording.
 
 Free-tier accounts play, as a user reported with Digevo and NVIDIA accounts; most TV models are not
-tried yet. 4K and 120 fps were tried on one TV only
+tried yet. 4K and 120 fps were tried on two TVs only
 ([technical notes](docs/TECHNICAL-NOTES.md#4k-and-120-fps)).
 Issues and pull requests are welcome: see [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
 

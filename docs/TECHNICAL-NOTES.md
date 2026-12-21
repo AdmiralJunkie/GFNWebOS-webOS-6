@@ -16,8 +16,10 @@ and by comparing screen captures.
 - [Wi-Fi](#wi-fi)
 - [Lost packets](#lost-packets)
 - [Losing the connection](#losing-the-connection)
+- [Leaving the app](#leaving-the-app)
 - [Xbox controllers over Bluetooth](#xbox-controllers-over-bluetooth)
 - [Controller vibration](#controller-vibration)
+- [Lost controller events](#lost-controller-events)
 - [Reference frames](#reference-frames)
 - [Storage and updates](#storage-and-updates)
 - [webOS 5 and newer](#webos-5-and-newer)
@@ -49,6 +51,27 @@ Works on it:
 - 4K60 and 1080p120 H.265 HDR ([4K and 120 fps](#4k-and-120-fps));
 - Steam in Big Picture, mouse mode with a controller, BeamNG.drive and Call of Duty;
 - updating itself with the app's own user, without root, accounts and settings kept.
+
+### LG 75NU855BPSA — webOS 26 test TV
+
+| | |
+| --- | --- |
+| Model | LG 75NU855BPSA |
+| Board | Realtek RTD2875Q |
+| webOS | webOS 26 (11.0.1, `sdkVersion` 11.0.1) |
+| Install | Rooted |
+| Memory | 1.2 GB, about 200 MB free during a stream |
+| Account | Digevo (Latin America): Ultimate, Performance and free |
+
+Works on it:
+- the app reads the video pipeline's messages in [webOS 5 numbering](#webos-5-and-newer): frames
+  shown, the HDR change, the TV's HDR Game mode;
+- 1080p120 H.265 with every frame shown and 15 to 17 ms of display lag; 4K60 H.265 HDR in Warzone,
+  54 to 60 Mbps, 33 to 58 ms; 1440p and 4K at 120 fps are refused, as on the UM7400;
+- [vibration over Bluetooth](#controller-vibration), with an Xbox controller and a GameSir that
+  presents itself as a DualShock 4;
+- [leaving the app](#leaving-the-app) with Home and coming back, in and after the first minute;
+- about 6 ms of ping to LATAM North (Bogotá) over Wi-Fi.
 
 ### LG OLED55C9PLA — tested by the upstream project
 
@@ -318,6 +341,45 @@ answer is for a session ended from another device. The app takes it for final th
 Cutting the route to the server on purpose showed a second way to lose a game: one send that failed
 ended the stream at once. While the network is away a failed send now counts as a lost packet.
 
+The `410` answer was seen again on the webOS 26 TV, 25 minutes into Fortnite on an Ultimate account
+lent to more than one person. The server stopped sending at once, with no loss, no late frames and a
+6 ms ping just before: the stream ended, not the network. The seat was taken up again and played for
+10 s, the server stopped again the same way, and the next request got
+`SESSION_TERMINATED_BY_ANOTHER_CLIENT`. That is the order another device would give, starting a game
+on the account, being pushed out by the app's return and starting it again. The app now says so in
+that case: "This account started playing on another device, so GeForce NOW closed the session here."
+
+## Leaving the app
+
+webOS keeps an app running when Home is pressed or another app comes to the front: on the webOS 26
+TV it was neither frozen nor closed after more than a minute (its cgroup freezer stayed `THAWED`;
+LG's application manager freezes only apps whose `appinfo.json` asks for hibernation, and this one
+doesn't). SDL tells the app (`APP_WILLENTERBACKGROUND`, `APP_DIDENTERFOREGROUND`); the upstream project
+tried Home and coming back on a webOS 4.5 C9.
+
+Until 1.4.2 the app only closed the video decoder there. The stream went on behind the TV's menu:
+the game's sound played over it, the controllers still drove the game and vibrated, and the
+session kept counting playtime. A user reported a controller that kept vibrating after the app was
+"closed". Now, off screen:
+
+- the game's sound is dropped and its picture discarded;
+- the controllers are released to neutral, held still, and given back to the TV (the grab is
+  lifted), so they work its menus while the game gets nothing from them;
+- after **60 s** away the stream is let go, the seat kept and the TV's picture modes restored; the
+  game goes on in the cloud;
+- after **10 minutes** away the seat is given back, so an app forgotten in the background doesn't
+  spend the account's time.
+
+Back on screen within the minute, the decoder reopens and the game is where it was. After it, the
+app takes the same seat up at once (`session.claim`, no wait before the first request), with no
+queue. On the webOS 26 TV, with a free Digevo account in Fortnite, both ways worked: 30 s away, back
+at 60 fps; 80 s away, the stream let go at 60 s and the same game back about 15 s after the app
+opened again, on the same server, at 60 fps and 6 ms. The queue still runs while the app is away.
+
+Away with no stream, the app costs the TV little: about 36 MB of memory and 1% of a core on the
+webOS 26 TV, the engine 4 MB more. What the wait costs is the account's time: the game goes on in the
+cloud until the seat is given back, which is why it is not kept longer than 10 minutes.
+
 ## Xbox controllers over Bluetooth
 
 A paired Xbox One controller (model 1708) didn't connect when it was switched on, only after forgetting
@@ -354,21 +416,61 @@ it and pairing it again: "Failed to connect with remote device".
 ## Controller vibration
 
 The game sends `controller-rumble` (strength of each motor and how long). The app passes it on to
-controllers whose kernel driver offers force feedback (`FF_RUMBLE` on the evdev node), as xpad does for
-Xbox controllers on USB, at most once every 40 ms per controller (`crates/gfn-input/src/rumble.rs`).
-Settings has a switch for it.
+controllers whose kernel driver offers force feedback (`FF_RUMBLE` on the evdev node), at most once
+every 40 ms per controller (`crates/gfn-input/src/rumble.rs`). Settings has a switch for it.
 
-Controllers over Bluetooth don't vibrate on the UM7400, and no way round was found:
+Which controllers vibrate depends on the TV:
 
-- The TV's Bluetooth stack (MediaTek's Bluedroid, in `webos-bluetooth-service`) runs in user space and
-  makes each controller through `/dev/uhid`, with the hid-generic driver: no force feedback.
-- The Xbox rumble report (id 3, motors 0 to 100, as Linux's hid-microsoft sends it) written to the
-  controller's `hidraw` node is taken without error, and the controller doesn't move.
-- The service's own `hid/internal/sendData` and `hid/internal/setReport` (type `output`) answer
-  `returnValue: true` with the same report, with and without its id: nothing either.
+- **USB**: xpad, for Xbox controllers and those that present themselves as one, on every TV.
+- **Bluetooth on webOS 26**: the kernel (6.12) makes each controller through `/dev/uhid` with its own
+  driver: hid-microsoft for an Xbox controller (`045e:02fd`), hid-playstation for a DualShock 4 or
+  a controller that presents itself as one (a GameSir, `054c:09cc`). Both vibrate.
+- **Bluetooth on the UM7400 (webOS 4)**: no vibration, and no way round was found:
+  - The TV's Bluetooth stack (MediaTek's Bluedroid, in `webos-bluetooth-service`) runs in user space
+    and makes each controller through `/dev/uhid` with the hid-generic driver: no force feedback.
+  - The Xbox rumble report (id 3, motors 0 to 100, as Linux's hid-microsoft sends it) written to the
+    controller's `hidraw` node is taken without error, and the controller doesn't move.
+  - The service's own `hid/internal/sendData` and `hid/internal/setReport` (type `output`) answer
+    `returnValue: true` with the same report, with and without its id: nothing either.
 
 A generic USB receiver (Zikway `3537:1041`, GameSir T4n Lite) shows up as a HID gamepad without force
 feedback. The same controller on a USB-C cable presents itself as an Xbox 360 controller (xpad).
+
+### A motor that kept turning
+
+Over Bluetooth on the webOS 26 TV, and for a user with a wired Xbox 360 controller, a vibration
+sometimes went on long after what caused it: one shot, and the motor kept turning at a low level.
+The game ends each vibration by lowering the strength to zero. When that zero is lost on its way
+to the controller, the motor stays at the last level it got: the controller has no timeout of its
+own, and hid-microsoft even asks an Xbox controller to keep a report going for up to 65 s
+(`duration` 255 × `loop_count` 255, in tens of milliseconds).
+
+The app sent the stop a second time, but that second one never left the TV. xpad, hid-microsoft
+and hid-playstation all use the kernel's ff-memless layer, which sends the controller a report only
+when an effect starts or stops. Stopping an effect that is already stopped sends nothing. Now every
+write plays the effect at the strength wanted, zero for a stop. A play always reaches the
+controller, so the second stop, 250 ms after the first, is a real report.
+
+Besides that, every controller is held still whenever no stream is on screen (under the in-game
+menu, with the app in the background, after a game), a vibration no one renews ends by itself
+after its time (1 s when the server gives none, 5 s at most), and a write that failed is tried
+again a second later. When a stream ends the log sums it up (`rumble: controller N: 6362 asked, 3010
+written, stop sent again 236 times, longest on 3845 ms`).
+
+Most of the server's messages give no duration: the engine takes 1 s for those. Fortnite drives the
+strong motor alone, in ramps of small steps. In 25 minutes of it with a GameSir over Bluetooth, timed
+from the app: 3,448 messages, 1,118 writes, 139 vibrations, half shorter than 0.3 s, 95% shorter
+than 1 s, the longest 2.5 s while the game renewed it. No motor stayed on.
+
+## Lost controller events
+
+When a controller's event queue in the kernel overflows, the kernel drops events and says so with
+`SYN_DROPPED`; what follows up to the next report is a partial picture. The app read on as if
+nothing had happened, so a lost release could leave a button held for the game and a lost press made
+one seem dead, as a user saw with X. Now it skips those events, reads which keys are down
+(`EVIOCGKEY`) and where every axis is (`EVIOCGABS`) and tells the game what changed. The log says
+`evdev: NODE lost events (N times), state read again`, at the 1st, 2nd, 4th, 8th time and so on. In
+a whole evening of Fortnite on the webOS 26 TV it never happened.
 
 ## Reference frames
 
@@ -426,13 +528,13 @@ counts would have been missed and two other callbacks taken for them, and the HD
 HDR Game mode and the frames-shown stats would not have worked.
 
 Kodi applies it to every version from 5 up to webOS 26, so the app does too. Which two types webOS 5
-added is written nowhere public, and the HDR callback has no name in any header; webOS 5's 44 is
-the HDR one only if the shift holds that far, which no webOS 5 TV here has shown yet. The log keeps
+added is written nowhere public, and the HDR callback has no name in any header. On the webOS 26 TV
+the shift holds: frames shown come as 49 and HDR as 44, and the TV's HDR Game mode follows the game. The log keeps
 each type as sent and, when they differ, as read (`type=44 (webOS 4 type 42)`), so a report from such
 a TV settles it.
 
 The version comes from `sdkVersion` (`luna://com.webos.service.tv.systemproperty/getSystemInfo`:
-`4.10.0` on the UM7400, 8 on webOS 23, 10 on webOS 25), read once as the app starts, long before a
+`4.10.0` on the UM7400, 8 on webOS 23, 10 on webOS 25, 11.0.1 on the webOS 26 TV), read once as the app starts, long before a
 stream. The log says `webOS: sdk 4.10.0, callbacks in webOS 4 numbering`. If it can't be read, the
 video plane decides: an SDL exported window, which the app uses only where ACB is missing, exists
 from webOS 5 on.
@@ -493,6 +595,15 @@ where the service chooses.
 - **A region no longer listed.** A saved region the service no longer offers (as can happen after a
   membership changes) now starts the game with Automatic instead of asking for it anyway.
 
+- **The service's entry decides.** The list and the region the service calls local come from the
+  provider's entry (`prod.dig.geforcenow.nvidiagrid.net` for Digevo), and that name is resolved by
+  the TV's DNS. From here it gives the same three addresses as LATAM North's server: Bogotá. A free
+  Digevo account sees only LATAM North from here, and a user's free account saw only LATAM West
+  from their TV, while their phone and laptop, on the same network and account, played in Bogotá.
+  So the region a free account gets may follow the DNS server the TV uses; not yet confirmed. Starting the session at the
+  provider's entry instead of the region's server was tried with a free account: the service
+  accepted it, queued it and played it in Bogotá, which the region's server already gave, so the
+  app still starts it at the region.
 - **Regions, not zones.** Inside a region the service picks the zone that runs the game (such as
   `NPA-DIG-BOG-01` in Digevo's Bogotá) when the session starts, and gives no list of them to any
   client beforehand, so the ping is per region. The zone a session got, and the ping to it, show in
