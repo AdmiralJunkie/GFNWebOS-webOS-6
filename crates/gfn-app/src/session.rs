@@ -19,6 +19,8 @@ use crate::{Update, Updates};
 use crate::settings::StreamSettings;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(1500);
+/// The status of a session that has finished; those above it are failures.
+const FINISHED: i64 = 7;
 const ENGINE_PROTOCOL_VERSION: u64 = 7;
 const SECOND: Duration = if cfg!(test) { Duration::from_millis(1) } else { Duration::from_secs(1) };
 /// How long to wait before each time a lost seat is asked for, and so how many times: NVIDIA's service
@@ -285,7 +287,7 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
         let error = match started {
             Ok(_) => {
                 send(Progress::Started);
-                match pump_engine(&engine_events, quit, send) {
+                match pump_engine(&engine_events, quit, send, &mut || seat.closed()) {
                     Stream::Over(outcome) => break outcome,
                     Stream::Lost(error) => error,
                 }
@@ -467,7 +469,7 @@ impl Seat<'_> {
             }
             match status {
                 2 | 3 if queue <= 0 && !resuming => return Ok(Some(self.session.clone())),
-                7.. => return Err(format!("The session ended (status {status}): {}", self.session["error"])),
+                FINISHED.. => return Err(format!("The session ended (status {status}): {}", self.session["error"])),
                 _ if queue <= 0 && last_queue.is_some() => {
                     send(Progress::Status(tr!("Preparing your game", "Preparando tu juego").into()));
                     last_queue = None;
@@ -491,6 +493,34 @@ impl Seat<'_> {
             }
             self.session = polled["session"].clone();
         }
+    }
+
+    /// Whether the service has closed the session, as it does when the player quits the game. Only
+    /// its own word counts: a network that is away, or an answer that says anything else, is no
+    /// reason to give up a game that may still be running.
+    fn closed(&mut self) -> bool {
+        let params = json!({"sessionId": self.id(), "streamingBaseUrl": self.session["streamingBaseUrl"]});
+        let closed = match (self.call)("session.poll", params, 5) {
+            Ok(polled) if polled["session"].is_null() => {
+                eprintln!("no video: the service has closed the session: {}", polled["termination"]);
+                true
+            }
+            Ok(polled) => {
+                let status = polled["session"]["status"].as_i64().unwrap_or(0);
+                eprintln!("no video: session status={status}");
+                status >= FINISHED
+            }
+            Err(error) => {
+                eprintln!("no video: {error}");
+                is_over(&error)
+            }
+        };
+        // The service may have nothing left to release, but the core still forgets the session, which
+        // it would otherwise offer to resume at the next game. A refusal is no news to the player.
+        if closed && let Err(error) = self.stop() {
+            eprintln!("releasing the closed session: {error}");
+        }
+        closed
     }
 
     fn stop(&mut self) -> Result<(), String> {
@@ -532,8 +562,16 @@ fn lost(event: &Value) -> Option<String> {
 /// How often the stream's numbers go to the log, where they outlive the stats overlay.
 const STATS_EVERY: Duration = Duration::from_secs(10);
 
-fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, send: &Report<'_>) -> Stream {
+/// NVIDIA sends some 60 frames a second even of a still screen, so none at all for this long means
+/// the network is away or the player quit the game. Also how often to ask which.
+const SILENT: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 2_000 });
+
+/// Follows a stream until it ends. `closed` asks the service whether it has closed the session; the
+/// engine alone can't tell that from a lost connection, and spends 16 s trying to get it back.
+fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, send: &Report<'_>, closed: &mut dyn FnMut() -> bool) -> Stream {
     let mut logged = Instant::now();
+    // When the last frame came or the service was last asked; None until the first frame.
+    let mut heard: Option<Instant> = None;
     loop {
         if quit.load(Ordering::Relaxed) {
             return Stream::Over(Ok(()));
@@ -563,6 +601,15 @@ fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, send: &Report<'_>) -
             }
             "telemetry" => {
                 let stats = Stats::from_telemetry(&event);
+                // An app in the background discards the frames, so they don't count as arriving.
+                if stats.fps.is_some_and(|fps| fps > 0.0) || (heard.is_some() && gfn_sink::backgrounded()) {
+                    heard = Some(Instant::now());
+                } else if heard.is_some_and(|at| at.elapsed() >= SILENT) {
+                    if closed() {
+                        return Stream::Over(Ok(()));
+                    }
+                    heard = Some(Instant::now());
+                }
                 if logged.elapsed() >= STATS_EVERY {
                     logged = Instant::now();
                     eprintln!("{}", stats.log_line());
@@ -688,6 +735,59 @@ mod tests {
             assert!(outcome.is_err());
             assert_eq!(claims, 1);
         }
+    }
+
+    /// Whether a seat whose polls get `answer` counts as closed, and whether it is still to be released.
+    fn closed(answer: Result<Value, String>) -> (bool, bool) {
+        let call = |method: &str, _: Value, _: u64| {
+            assert_eq!(method, "session.poll");
+            answer.clone()
+        };
+        let mut seat = Seat { call: &call, release: &|_, _, _| Err("refused".into()), session: json!({"sessionId": "seat"}), stopped: false };
+        (seat.closed(), !seat.stopped)
+    }
+
+    #[test]
+    fn a_session_is_closed_only_when_the_service_says_so() {
+        for over in [
+            Ok(json!({"session": null, "termination": {"httpStatus": 404}})),
+            Ok(json!({"session": {"sessionId": "seat", "status": 7}})),
+            Err("session.poll: upstream_error: Session polling failed (410 Gone)".to_owned()),
+        ] {
+            assert_eq!(closed(over), (true, false));
+        }
+        for running in [
+            Ok(json!({"session": {"sessionId": "seat", "status": 3}})),
+            Ok(json!({"session": {"sessionId": "seat", "status": 5}})),
+            Ok(json!({"session": {"sessionId": "seat"}})),
+            Err("session.poll: network_error: unreachable".to_owned()),
+            Err("session.poll: upstream_error: 500".to_owned()),
+        ] {
+            assert_eq!(closed(running), (false, true));
+        }
+    }
+
+    #[test]
+    fn a_stream_that_goes_silent_ends_once_the_service_has_closed_it() {
+        let (events, received) = channel();
+        let feed = std::thread::spawn(move || {
+            // Before the first frame, frames, then silence.
+            for fps in [0.0, 60.0, 60.0].into_iter().chain([0.0; 60]) {
+                if events.send(json!({"type": "telemetry", "framesPerSecond": fps})).is_err() {
+                    return;
+                }
+                std::thread::sleep(SILENT / 10);
+            }
+        });
+        let mut asked = 0;
+        let outcome = pump_engine(&received, &AtomicBool::new(false), &|_| {}, &mut || {
+            asked += 1;
+            asked == 2
+        });
+        drop(received);
+        feed.join().unwrap();
+        assert!(matches!(outcome, Stream::Over(Ok(()))));
+        assert_eq!(asked, 2, "asked again after a no");
     }
 
     #[test]

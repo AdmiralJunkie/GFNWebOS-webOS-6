@@ -521,6 +521,38 @@ pub(crate) fn server_cursor_messages(bytes: &[u8]) -> Vec<NvstServerCursorMessag
     updates
 }
 
+/// gfn-webos: the control messages nothing here understands, for the log. One of them should be the
+/// server's word that the game was quit, but which one isn't known yet. A message is logged when it differs
+/// from the last one with its command, and each command only so often.
+#[derive(Default)]
+pub(crate) struct UnknownControl(std::collections::HashMap<u16, (Vec<u8>, u32)>);
+
+impl UnknownControl {
+    const EACH: u32 = 6;
+
+    pub(crate) fn take(&mut self, mut bytes: &[u8]) -> Vec<(u16, Vec<u8>)> {
+        let mut new = Vec::new();
+        while bytes.len() >= 4 {
+            let code = u16::from_le_bytes([bytes[0], bytes[1]]);
+            let length = usize::from(u16::from_le_bytes([bytes[2], bytes[3]]));
+            let Some(payload) = bytes.get(4..4 + length) else { break };
+            bytes = &bytes[4 + length..];
+            if matches!(code, COMMAND_SYSTEM_CURSOR | COMMAND_BITMAP_CURSOR | super::nvst_haptics::HAPTIC_COMMAND_CODE)
+                || (self.0.len() >= 32 && !self.0.contains_key(&code))
+            {
+                continue;
+            }
+            let (last, times) = self.0.entry(code).or_default();
+            if *times < Self::EACH && (*times == 0 || last != payload) {
+                *times += 1;
+                *last = payload.to_vec();
+                new.push((code, payload.to_vec()));
+            }
+        }
+        new
+    }
+}
+
 pub(crate) fn native_input_types(packet: &[u8]) -> Result<Vec<u32>, NvstInputCodecError> {
     native_events(packet, 0).map(|events| {
         events
@@ -1627,6 +1659,19 @@ mod tests {
                 "06022800000000240e000000000000060d0000000100000000000000000000000000000031bc320100000000"
             )
         );
+    }
+
+    #[test]
+    fn unknown_control_messages_are_told_once_until_they_change() {
+        let mut unknown = UnknownControl::default();
+        // A cursor (known), then an unknown command.
+        let bytes = hex("0f0104000000000009010200aabb");
+        assert_eq!(unknown.take(&bytes), [(0x0109, vec![0xaa, 0xbb])]);
+        assert!(unknown.take(&bytes).is_empty());
+        assert_eq!(unknown.take(&hex("09010100cc")), [(0x0109, vec![0xcc])]);
+        assert!(unknown.take(&hex("0901ff00cc")).is_empty(), "cut short");
+        let told = (0..100).filter(|n| !unknown.take(&[9, 1, 1, 0, *n]).is_empty()).count();
+        assert_eq!(told, 4, "and only so often");
     }
 
     #[test]

@@ -113,7 +113,7 @@ pub fn set_backgrounded(backgrounded: bool) {
     BACKGROUNDED.store(backgrounded, Ordering::Relaxed);
 }
 
-fn backgrounded() -> bool {
+pub fn backgrounded() -> bool {
     BACKGROUNDED.load(Ordering::Relaxed)
 }
 

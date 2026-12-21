@@ -51,8 +51,8 @@ use super::nvst_cursor::{CursorCommand, NvstCursorCapture, valid_cursor_channel_
 use super::nvst_haptics::NvstHaptics;
 use super::nvst_input::{
     NvstEncodedInput, NvstInputChannelState, NvstInputChannels, NvstInputCodec, SonyDeviceControl,
-    for_each_sony_output, native_input_type_is_motion, native_input_type_name, native_input_types,
-    next_control_keepalive, server_cursor_messages, sony_device_change_command,
+    UnknownControl, for_each_sony_output, native_input_type_is_motion, native_input_type_name,
+    native_input_types, next_control_keepalive, server_cursor_messages, sony_device_change_command,
     sony_report_command,
 };
 use super::{
@@ -6562,6 +6562,7 @@ fn run_nvst_webrtc_bundle(
     let mut last_input_types = Vec::new();
     let mut mouse_motion_packets = 0_u64;
     let mut cursor_capture = NvstCursorCapture::default();
+    let mut unknown_control = UnknownControl::default();
     let mut control_keepalive_at = next_control_keepalive(Instant::now());
     let mut input_timeout_reported = false;
     let mut upstream_ready = upstream_ready;
@@ -7171,6 +7172,13 @@ fn run_nvst_webrtc_bundle(
                                 || data.id == channels.control_partial
                             {
                                 feedback.haptics.receive(&data.data);
+                                for (code, payload) in unknown_control.take(&data.data) {
+                                    eprintln!(
+                                        "NVST control message: channel={label} command=0x{code:04x} bytes={} raw={}",
+                                        payload.len(),
+                                        diagnostic_hex(&payload, 32),
+                                    );
+                                }
                             }
                             if data.id == channels.control_reliable
                                 && let (Some(hid_session), Some(hid_runtime)) =
