@@ -6,6 +6,8 @@
 //! with the desktop. Which evdev code is which button depends on the kernel driver; the layouts
 //! below cover hid-generic (Xbox, 8BitDo) and both generations of hid-sony.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
@@ -25,6 +27,9 @@ pub enum PadEvent {
 pub struct Pads {
     events: Receiver<PadEvent>,
     rumble: Sender<Command>,
+    /// Whether the controllers are kept from the TV's own input handling; let go while the app is
+    /// in the background, so they work there and the game gets nothing.
+    grab: Arc<AtomicBool>,
 }
 
 impl Pads {
@@ -33,12 +38,14 @@ impl Pads {
     pub fn spawn(wake: impl Fn() + Send + 'static) -> Self {
         let (sender, events) = channel();
         let (rumble, rumble_commands) = channel();
+        let grab = Arc::new(AtomicBool::new(true));
         #[cfg(target_os = "linux")]
         {
             let attach = rumble.clone();
+            let grab = Arc::clone(&grab);
             std::thread::Builder::new()
                 .name("evdev-pads".into())
-                .spawn(move || linux::run(&sender, &attach, &wake))
+                .spawn(move || linux::run(&sender, &attach, &grab, &wake))
                 .expect("spawning the controller reader");
             std::thread::Builder::new()
                 .name("rumble".into())
@@ -47,7 +54,7 @@ impl Pads {
         }
         #[cfg(not(target_os = "linux"))]
         let _ = (sender, wake, rumble_commands);
-        Self { events, rumble }
+        Self { events, rumble, grab }
     }
 
     /// Vibrates controller `id`: strong (low-frequency) and weak motors from 0 to 65535, for
@@ -64,6 +71,12 @@ impl Pads {
     /// Writes to the log what the controllers were asked to do since the last report.
     pub fn report_rumble(&self) {
         let _ = self.rumble.send(Command::Report);
+    }
+
+    /// Takes the controllers from the TV's own input handling, or gives them back. The reader
+    /// applies it within a second.
+    pub fn set_grab(&self, grab: bool) {
+        self.grab.store(grab, Ordering::Relaxed);
     }
 
     pub fn try_recv(&self) -> Option<PadEvent> {
@@ -226,6 +239,7 @@ mod layout {
 mod linux {
     use std::collections::{HashMap, HashSet};
     use std::ffi::CString;
+    use std::sync::atomic::AtomicBool;
     use std::sync::mpsc::Sender;
     use std::time::{Duration, Instant};
 
@@ -280,6 +294,7 @@ mod linux {
         dropped: bool,
         /// How many times events were lost, for the log.
         drops: u32,
+        grabbed: bool,
     }
 
     impl Drop for Pad {
@@ -288,13 +303,21 @@ mod linux {
         }
     }
 
-    pub fn run(sender: &Sender<PadEvent>, rumble: &Sender<Command>, wake: &dyn Fn()) {
+    pub fn run(sender: &Sender<PadEvent>, rumble: &Sender<Command>, grab: &AtomicBool, wake: &dyn Fn()) {
         let mut pads: Vec<Pad> = Vec::new();
         // Nodes looked at and found not to be controllers (or unreadable), until they go away.
         let mut skipped: HashSet<String> = HashSet::new();
         let mut next_id = FIRST_ID;
         let mut last_scan: Option<Instant> = None;
         loop {
+            let grab = grab.load(std::sync::atomic::Ordering::Relaxed);
+            for pad in &mut pads {
+                if pad.grabbed != grab {
+                    let done = unsafe { libc::ioctl(pad.fd, EVIOCGRAB as _, libc::c_int::from(grab)) } == 0;
+                    pad.grabbed = grab;
+                    eprintln!("evdev: {} {}{}", pad.node, if grab { "taken from the TV" } else { "given back to the TV" }, if done { "" } else { " (refused)" });
+                }
+            }
             if last_scan.is_none_or(|at| at.elapsed() >= RESCAN_EVERY) {
                 last_scan = Some(Instant::now());
                 let nodes = event_nodes();
@@ -303,7 +326,7 @@ mod linux {
                     if skipped.contains(&node) || pads.iter().any(|p| p.node == node) {
                         continue;
                     }
-                    match open(&node, next_id) {
+                    match open(&node, next_id, grab) {
                         Some((pad, target)) => {
                             if let Some(target) = target {
                                 let _ = rumble.send(Command::Attach(pad.id, target));
@@ -392,7 +415,7 @@ mod linux {
         rumble::linux::offers_rumble(&bits(fd, EV_FF, FF_MAX)).then(|| node.to_owned())
     }
 
-    fn open(node: &str, id: i32) -> Option<(Pad, Option<String>)> {
+    fn open(node: &str, id: i32, grab: bool) -> Option<(Pad, Option<String>)> {
         let path = CString::new(node).ok()?;
         let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC) };
         if fd < 0 {
@@ -419,14 +442,14 @@ mod linux {
         }
         // Without the grab the TV's own input handling may also act on the controller (as
         // arrow keys and OK), which would reach a game twice.
-        let grabbed = unsafe { libc::ioctl(fd, EVIOCGRAB as _, 1 as libc::c_int) } == 0;
+        let grabbed = grab && unsafe { libc::ioctl(fd, EVIOCGRAB as _, 1 as libc::c_int) } == 0;
         let monotonic = unsafe { libc::ioctl(fd, EVIOCSCLOCKID as _, &libc::CLOCK_MONOTONIC) } == 0;
         eprintln!(
             "evdev: {node} \"{name}\" {vendor:04x}:{product:04x} layout={} grabbed={grabbed} keys={:x?} abs={:x?} ranges={:?}",
             layout.name, keys, abs, ranges
         );
         let target = rumble_node(node, fd);
-        let pad = Pad { id, fd, node: node.to_owned(), layout, ranges, hat: (0, 0), monotonic, pressed: HashSet::new(), dropped: false, drops: 0 };
+        let pad = Pad { id, fd, node: node.to_owned(), layout, ranges, hat: (0, 0), monotonic, pressed: HashSet::new(), dropped: false, drops: 0, grabbed: grab };
         Some((pad, target))
     }
 

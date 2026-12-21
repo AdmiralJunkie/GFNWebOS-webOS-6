@@ -31,6 +31,13 @@ const OFFLINE_RETRY: u32 = 5;
 const OFFLINE_FOR: u32 = 120;
 /// A stream that lasted this long starts the count of `RESUME_AFTER` again.
 const STEADY: Duration = Duration::from_secs(60);
+/// How long a stream stays connected with the app in the background (the Home button, another
+/// app): a quick return finds it as it was. Past that the stream is let go and the seat kept, as
+/// NVIDIA's own clients do when left; coming back takes the seat up again.
+const BACKGROUND_GRACE: Duration = if cfg!(test) { Duration::from_millis(30) } else { Duration::from_secs(60) };
+/// With the app away this long the seat is given back, so no playtime is spent on a game nobody
+/// returns to.
+const BACKGROUND_RELEASE: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(10 * 60) };
 
 #[derive(Debug)]
 pub enum Progress {
@@ -50,6 +57,9 @@ pub enum Progress {
     Rumble { slot: u8, strong: u16, weak: u16, duration: Duration },
     /// The stream stopped arriving; the seat is being taken up again. `Started` or `Ended` follows.
     Lost,
+    /// The app stayed in the background and the stream was let go; the seat is kept and taken up
+    /// again when the app is back. `Started` or `Ended` follows.
+    Paused,
     Ended(Option<String>),
 }
 
@@ -173,31 +183,39 @@ pub struct Launch {
 /// Ends the session it was handed out for; the thread then tears down and reports `Ended`.
 pub struct Handle {
     quit: Arc<AtomicBool>,
+    background: Arc<AtomicBool>,
 }
 
 impl Handle {
     pub fn end(&self) {
         self.quit.store(true, Ordering::Relaxed);
     }
+
+    /// The app went to the background, or came back.
+    pub fn set_background(&self, background: bool) {
+        self.background.store(background, Ordering::Relaxed);
+    }
 }
 
 pub fn start(core: Arc<CoreClient>, runtime: MediaRuntime, launch: Launch, updates: Updates) -> Handle {
     let quit = Arc::new(AtomicBool::new(false));
     let thread_quit = Arc::clone(&quit);
+    let background = Arc::new(AtomicBool::new(false));
+    let thread_background = Arc::clone(&background);
     let send = move |progress| {
         let _ = updates.send(Update::Session(progress));
     };
     let spawned = std::thread::Builder::new().name("gfn-session".into()).spawn({
         let send = send.clone();
         move || {
-            let outcome = run(&core, runtime, &launch, &thread_quit, &send);
+            let outcome = run(&core, runtime, &launch, &thread_quit, &thread_background, &send);
             send(Progress::Ended(outcome.err().filter(|error| error != CANCELLED)));
         }
     });
     if let Err(error) = spawned {
         send(Progress::Ended(Some(format!("session thread: {error}"))));
     }
-    Handle { quit }
+    Handle { quit, background }
 }
 
 type Report<'a> = dyn Fn(Progress) + 'a;
@@ -205,7 +223,7 @@ type Report<'a> = dyn Fn(Progress) + 'a;
 /// The error a request returns when the user ended the session while it was in flight; not shown.
 const CANCELLED: &str = "cancelled";
 
-fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicBool, send: &Report<'_>) -> Result<(), String> {
+fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicBool, background: &AtomicBool, send: &Report<'_>) -> Result<(), String> {
     // Requests give up when the user ends the session, so Back never waits out a slow request;
     // releasing the seat must not, so it gets its own.
     let call = |method: &str, params: Value, secs: u64| {
@@ -264,16 +282,22 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
 
     let Some(mut ready_session) = seat.wait_until_ready(quit, send, None)? else { return seat.stop() };
     let _quiet = if crate::TV { gfn_luna::wifi::Quiet::start() } else { None };
-    let _game_mode = if crate::TV && launch.settings.tv_game_mode {
-        crate::settings::picture_modes_file().and_then(|file| gfn_luna::picture::GameMode::start(&file))
-    } else {
-        None
+    // The TV's picture modes for a game, given back while the stream is let go in the background.
+    let game_mode = || {
+        if crate::TV && launch.settings.tv_game_mode {
+            crate::settings::picture_modes_file().and_then(|file| gfn_luna::picture::GameMode::start(&file))
+        } else {
+            None
+        }
     };
-    let hdr_game_mode = if crate::TV {
-        crate::settings::hdr_picture_mode_file().map(|file| gfn_luna::picture::HdrGameMode::start(&file, launch.settings.tv_game_mode))
-    } else {
-        None
+    let hdr_game_mode = || {
+        if crate::TV {
+            crate::settings::hdr_picture_mode_file().map(|file| gfn_luna::picture::HdrGameMode::start(&file, launch.settings.tv_game_mode))
+        } else {
+            None
+        }
     };
+    let mut picture = (game_mode(), hdr_game_mode());
     // Times the seat was asked for since a stream last held.
     let mut asked = 0;
     let outcome = loop {
@@ -285,9 +309,38 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
         let error = match started {
             Ok(_) => {
                 send(Progress::Started);
-                match pump_engine(&engine_events, quit, send) {
+                match pump_engine(&engine_events, quit, background, send) {
                     Stream::Over(outcome) => break outcome,
                     Stream::Lost(error) => error,
+                    Stream::Away => {
+                        eprintln!("background: the app was away {BACKGROUND_GRACE:?}, stream let go and the seat kept");
+                        send(Progress::Paused);
+                        let _ = engine_call(&mut engine, json!({"type": "stop", "reason": "background"}));
+                        while engine_events.try_recv().is_ok() {}
+                        drop(std::mem::take(&mut picture));
+                        match wait_for_return(background, quit) {
+                            Return::Back => {}
+                            Return::Quit => break Ok(()),
+                            Return::TooLong => {
+                                eprintln!("background: away {BACKGROUND_RELEASE:?}, the seat is given back");
+                                break Err(tr!(
+                                    "The app was away from the screen too long, so your session was closed to save your playtime.",
+                                    "La app estuvo mucho tiempo fuera de pantalla, así que se cerró tu sesión para no gastar tu tiempo de juego."
+                                ).into());
+                            }
+                        }
+                        eprintln!("background: the app is back, taking the seat up again");
+                        picture = (game_mode(), hdr_game_mode());
+                        asked = 0;
+                        match seat.resume("the app came back".into(), &mut asked, quit, true, send) {
+                            Ok(Some(session)) => {
+                                ready_session = session;
+                                continue;
+                            }
+                            Ok(None) => break Ok(()),
+                            Err(error) => break Err(error),
+                        }
+                    }
                 }
             }
             Err(error) if asked == 0 => return Err(error),
@@ -301,14 +354,14 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
         let _ = engine_call(&mut engine, json!({"type": "stop", "reason": "lost"}));
         // What the stopped stream still had to say would end the next one.
         while engine_events.try_recv().is_ok() {}
-        match seat.resume(error, &mut asked, quit, send) {
+        match seat.resume(error, &mut asked, quit, false, send) {
             Ok(Some(session)) => ready_session = session,
             Ok(None) => break Ok(()),
             Err(error) => break Err(error),
         }
     };
     // While the picture is still on screen: the TV takes an HDR mode only then.
-    drop(hdr_game_mode);
+    drop(picture);
     let _ = engine_call(&mut engine, json!({"type": "stop", "reason": "user"}));
     let stopped = seat.stop();
     let _ = engine.handle(command(json!({"type": "shutdown"}))?);
@@ -418,9 +471,11 @@ impl Seat<'_> {
 
     /// Takes the seat up again after its stream was lost to `error`; `None` when the user gave up.
     /// The game goes on in the cloud meanwhile, for some five minutes by NVIDIA's user guide.
-    fn resume(&mut self, mut error: String, asked: &mut usize, quit: &AtomicBool, send: &Report<'_>) -> Result<Option<Value>, String> {
+    /// `now`: the first try goes out at once (the app is back from the background), not after
+    /// the first wait.
+    fn resume(&mut self, mut error: String, asked: &mut usize, quit: &AtomicBool, now: bool, send: &Report<'_>) -> Result<Option<Value>, String> {
         let offline_until = Instant::now() + SECOND * OFFLINE_FOR;
-        let mut wait = None;
+        let mut wait = now.then_some(0);
         loop {
             let Some(after) = RESUME_AFTER.get(*asked) else { return Err(error) };
             if sleep_unless_quit(SECOND * wait.take().unwrap_or(*after), quit) {
@@ -519,6 +574,31 @@ enum Stream {
     Over(Result<(), String>),
     /// Nothing arrives from the server any more, though nobody ended the session.
     Lost(String),
+    /// The app has been in the background [`BACKGROUND_GRACE`].
+    Away,
+}
+
+enum Return {
+    Back,
+    Quit,
+    TooLong,
+}
+
+/// Waits, with the stream let go, until the app is back on screen.
+fn wait_for_return(background: &AtomicBool, quit: &AtomicBool) -> Return {
+    let since = Instant::now();
+    loop {
+        if quit.load(Ordering::Relaxed) {
+            return Return::Quit;
+        }
+        if !background.load(Ordering::Relaxed) {
+            return Return::Back;
+        }
+        if since.elapsed() >= BACKGROUND_RELEASE {
+            return Return::TooLong;
+        }
+        std::thread::sleep(Duration::from_millis(if cfg!(test) { 1 } else { 100 }));
+    }
 }
 
 /// The engine gives a silent connection 16 s to come back before it says so, which is enough for a
@@ -532,11 +612,19 @@ fn lost(event: &Value) -> Option<String> {
 /// How often the stream's numbers go to the log, where they outlive the stats overlay.
 const STATS_EVERY: Duration = Duration::from_secs(10);
 
-fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, send: &Report<'_>) -> Stream {
+fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, background: &AtomicBool, send: &Report<'_>) -> Stream {
     let mut logged = Instant::now();
+    let mut away_since: Option<Instant> = None;
     loop {
         if quit.load(Ordering::Relaxed) {
             return Stream::Over(Ok(()));
+        }
+        if background.load(Ordering::Relaxed) {
+            if away_since.get_or_insert_with(Instant::now).elapsed() >= BACKGROUND_GRACE {
+                return Stream::Away;
+            }
+        } else {
+            away_since = None;
         }
         let event = match events.recv_timeout(Duration::from_millis(100)) {
             Ok(event) => event,
@@ -660,8 +748,48 @@ mod tests {
         };
         let mut seat = Seat { call: &call, release: &call, session: json!({"sessionId": "seat"}), stopped: true };
         let mut asked = 0;
-        let outcome = seat.resume("lost".into(), &mut asked, &AtomicBool::new(false), &|_| {});
+        let outcome = seat.resume("lost".into(), &mut asked, &AtomicBool::new(false), false, &|_| {});
         (outcome, claims.get(), asked)
+    }
+
+    #[test]
+    fn a_stream_left_in_the_background_is_let_go_after_the_grace() {
+        let (events_tx, events) = channel();
+        let background = AtomicBool::new(true);
+        let started = Instant::now();
+        assert!(matches!(pump_engine(&events, &AtomicBool::new(false), &background, &|_| {}), Stream::Away));
+        assert!(started.elapsed() >= BACKGROUND_GRACE);
+        // Back on screen in time: the stream goes on.
+        background.store(false, Ordering::Relaxed);
+        events_tx.send(json!({"type": "status", "status": "stopped"})).unwrap();
+        assert!(matches!(pump_engine(&events, &AtomicBool::new(false), &background, &|_| {}), Stream::Over(Ok(()))));
+    }
+
+    #[test]
+    fn a_seat_left_waits_for_the_app_and_is_given_back_if_it_never_returns() {
+        let quit = AtomicBool::new(false);
+        assert!(matches!(wait_for_return(&AtomicBool::new(false), &quit), Return::Back));
+        let started = Instant::now();
+        assert!(matches!(wait_for_return(&AtomicBool::new(true), &quit), Return::TooLong));
+        assert!(started.elapsed() >= BACKGROUND_RELEASE);
+        quit.store(true, Ordering::Relaxed);
+        assert!(matches!(wait_for_return(&AtomicBool::new(true), &quit), Return::Quit));
+    }
+
+    #[test]
+    fn coming_back_claims_the_seat_at_once() {
+        let claims = std::cell::Cell::new(0);
+        let call = |method: &str, _: Value, _: u64| {
+            if method == "session.claim" {
+                claims.set(claims.get() + 1);
+            }
+            Ok(json!({"session": {"sessionId": "seat", "status": 2, "resumePending": false}}))
+        };
+        let mut seat = Seat { call: &call, release: &call, session: json!({"sessionId": "seat"}), stopped: true };
+        let mut asked = 0;
+        let outcome = seat.resume("back".into(), &mut asked, &AtomicBool::new(false), true, &|_| {});
+        assert!(outcome.unwrap().is_some());
+        assert_eq!((claims.get(), asked), (1, 1));
     }
 
     #[test]

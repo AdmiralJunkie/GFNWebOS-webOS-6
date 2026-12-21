@@ -342,6 +342,8 @@ fn run(args: &[String]) -> Result<(), String> {
         app.screenshot_after(std::time::Duration::from_secs_f64(delay), PathBuf::from(path));
     }
     let mut video = false;
+    // Whether the app is off screen (the Home button, another app in front).
+    let mut backgrounded = false;
     // Whether the controllers may vibrate now, as last told to them.
     let mut rumble_allowed = false;
     let mut was_streaming = false;
@@ -375,11 +377,24 @@ fn run(args: &[String]) -> Result<(), String> {
                     app.request_quit();
                 }
                 Some(InputEvent::Background) => {
+                    backgrounded = true;
                     gfn_sink::set_backgrounded(true);
+                    app.set_backgrounded(true);
+                    // Off screen the game gets nothing from the controllers, and the TV gets them
+                    // back to work its own menus.
+                    input.release();
+                    if let Some(pads) = &pads {
+                        pads.set_grab(false);
+                    }
                     app.event(InputEvent::FocusLost, &mut input, &window);
                 }
                 Some(InputEvent::Foreground) => {
+                    backgrounded = false;
                     gfn_sink::set_backgrounded(false);
+                    app.set_backgrounded(false);
+                    if let Some(pads) = &pads {
+                        pads.set_grab(true);
+                    }
                     app.event(InputEvent::FocusGained, &mut input, &window);
                     // The compositor may have dropped the pointer mode and our last frame.
                     apply_pointer(&mut window, &mut cursors, &mut input, pointer);
@@ -415,6 +430,8 @@ fn run(args: &[String]) -> Result<(), String> {
                     input.controller_connected(id);
                 }
                 PadEvent::Removed { id } => input.controller_disconnected(id),
+                // The controllers work the TV's own menus meanwhile.
+                PadEvent::Button { .. } | PadEvent::Axis { .. } if backgrounded => {}
                 PadEvent::Button { id, button, pressed, at } => {
                     input.controller_event_at(at);
                     controller_use.button(pressed);
@@ -437,8 +454,9 @@ fn run(args: &[String]) -> Result<(), String> {
             app.update(update, &mut input);
         }
         if let Some(pads) = &pads {
-            // Only a stream on screen vibrates: not under its menu, not after it ended.
-            let allowed = app.stream_has_input();
+            // Only a stream on screen vibrates: not under its menu, not from the background, not
+            // after it ended.
+            let allowed = app.stream_has_input() && !backgrounded;
             if allowed != rumble_allowed {
                 rumble_allowed = allowed;
                 pads.hold_rumble(!allowed);

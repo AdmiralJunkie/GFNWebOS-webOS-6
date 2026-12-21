@@ -84,13 +84,18 @@ pub(crate) use {tr, trf};
 /// What went wrong and what to do about it, in a sentence. The error itself goes to the log, and
 /// [`problem_code`] to a corner of the window.
 pub fn problem(message: &str) -> &'static str {
-    const CAUSES: [(&[&str], &str, &str); 10] = [
+    const CAUSES: [(&[&str], &str, &str); 11] = [
         (&["sign-in was cancelled"], "The sign-in was cancelled.", "Se canceló el inicio de sesión."),
         (&["sign-in ended"], "The sign-in wasn't completed.", "El inicio de sesión no se completó."),
         (
             &["none was found"],
             "GeForce NOW says a session is open, but it can't be found. Wait a minute and try again.",
             "GeForce NOW dice que hay una sesión abierta, pero no aparece. Espera un minuto e inténtalo de nuevo.",
+        ),
+        (
+            &["terminated_by_another_client"],
+            "This account started playing on another device, so GeForce NOW closed the session here.",
+            "Esta cuenta empezó a jugar en otro dispositivo, así que GeForce NOW cerró la sesión aquí.",
         ),
         (&["the session ended", "session_terminated", "410 gone"], "GeForce NOW closed the session.", "GeForce NOW cerró la sesión."),
         (&["timed out", "timeout"], "GeForce NOW took too long to answer.", "GeForce NOW tardó demasiado en responder."),
@@ -196,7 +201,14 @@ mod tests {
     #[test]
     fn problems_are_a_sentence_and_a_code() {
         assert_eq!(problem("catalog.library.list: request timed out"), tr!("GeForce NOW took too long to answer.", "GeForce NOW tardó demasiado en responder."));
-        assert_eq!(problem("Session polling failed (410 Gone): SESSION_TERMINATED_BY_ANOTHER_CLIENT"), tr!("GeForce NOW closed the session.", "GeForce NOW cerró la sesión."));
+        assert_eq!(
+            problem("Session polling failed (410 Gone): SESSION_TERMINATED_BY_ANOTHER_CLIENT"),
+            tr!(
+                "This account started playing on another device, so GeForce NOW closed the session here.",
+                "Esta cuenta empezó a jugar en otro dispositivo, así que GeForce NOW cerró la sesión aquí."
+            )
+        );
+        assert_eq!(problem("Session polling failed (410 Gone): SESSION_TERMINATED"), tr!("GeForce NOW closed the session.", "GeForce NOW cerró la sesión."));
         assert_eq!(problem("???"), tr!("Something unexpected happened.", "Pasó algo inesperado."));
         assert_eq!(problem_code("catalog.library.list: network_error: Catalog query failed: error sending request"), "network_error");
         assert_eq!(problem_code("catalog.library.list: request timed out"), "catalog.library.list: request timed out");

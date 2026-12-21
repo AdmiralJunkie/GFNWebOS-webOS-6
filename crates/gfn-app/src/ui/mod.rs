@@ -475,6 +475,13 @@ impl App {
         self.exit
     }
 
+    /// The app went off screen or came back: the session lets its stream go after a while away.
+    pub fn set_backgrounded(&mut self, background: bool) {
+        if let Some(handle) = &self.session {
+            handle.set_background(background);
+        }
+    }
+
     pub fn is_streaming(&self) -> bool {
         matches!(self.screen, Screen::Streaming { .. })
     }
@@ -687,17 +694,18 @@ impl App {
                     self.open_stream_menu(input);
                 }
             }
-            Progress::Lost => {
+            progress @ (Progress::Lost | Progress::Paused) => {
                 self.stats = None;
                 self.menu = None;
                 self.close_keyboard();
                 self.video_reset = true;
                 input.release();
-                self.screen = Screen::Launching {
-                    title: self.playing.clone(),
-                    status: tr!("The connection was lost. Returning to your game", "Se perdió la conexión. Volviendo a tu partida").into(),
-                    queue: None,
+                let status = if matches!(progress, Progress::Paused) {
+                    tr!("Your game kept running in the cloud. Returning to it", "Tu partida siguió en la nube. Volviendo a ella")
+                } else {
+                    tr!("The connection was lost. Returning to your game", "Se perdió la conexión. Volviendo a tu partida")
                 };
+                self.screen = Screen::Launching { title: self.playing.clone(), status: status.into(), queue: None };
             }
             Progress::Ended(error) => {
                 self.bluetooth.send(Command::Streaming(false));
