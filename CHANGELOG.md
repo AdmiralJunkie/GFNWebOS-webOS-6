@@ -12,6 +12,38 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-21
+
+### English
+
+#### Added
+- Home pauses the game: off screen its sound stops and your controllers work the TV's menus. Back within a minute, you go on playing; after that, the app takes your seat up again without a queue. After 10 minutes away the session closes so it doesn't spend your playtime.
+- webOS 26: controllers over Bluetooth vibrate (Xbox and PlayStation-type).
+
+#### Changed
+- When the account starts playing on another device, the app says so instead of only "GeForce NOW closed the session".
+- The log no longer repeats the same TV messages every second.
+
+#### Fixed
+- A vibration no longer keeps going after what caused it: every stop reaches the controller, and is sent twice.
+- Controllers no longer vibrate under the in-game menu, in the background or after a game.
+- A button no longer stays held or stops answering when the controller loses events: the app reads its state again.
+
+### Español
+
+#### Novedades
+- Home pausa el juego: fuera de pantalla se corta su sonido y tus mandos manejan los menús de la TV. Si vuelves antes de un minuto, sigues jugando; después, la app retoma tu lugar sin fila. Tras 10 minutos fuera, la sesión se cierra para no gastar tu tiempo de juego.
+- webOS 26: los mandos por Bluetooth vibran (de Xbox y tipo PlayStation).
+
+#### Cambios
+- Cuando la cuenta empieza a jugar en otro dispositivo, la app lo dice en vez de solo "GeForce NOW cerró la sesión".
+- El registro ya no repite cada segundo los mismos mensajes de la TV.
+
+#### Correcciones
+- Una vibración ya no sigue después de lo que la causó: cada orden de parar llega al mando, y se envía dos veces.
+- Los mandos ya no vibran bajo el menú del juego, en segundo plano ni después de una partida.
+- Un botón ya no queda presionado ni deja de responder cuando el mando pierde eventos: la app vuelve a leer su estado.
+
 ## [1.4.1] - 2026-12-19
 
 ### English
@@ -246,7 +278,8 @@ La primera versión de GFNwebOS.
 - Tirones cada medio segundo por Wi-Fi: la búsqueda de Wi-Fi Direct se pausa durante el juego.
 - Tiempos de cuadro parejos para el decodificador cuando los cuadros llegan desiguales por Wi-Fi.
 
-[Unreleased]: https://github.com/Maurxp/GFNwebOS/compare/v1.4.1...HEAD
+[Unreleased]: https://github.com/Maurxp/GFNwebOS/compare/v1.4.2...HEAD
+[1.4.2]: https://github.com/Maurxp/GFNwebOS/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/Maurxp/GFNwebOS/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.2.1...v1.3.0
