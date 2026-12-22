@@ -20,6 +20,9 @@ const UNLISTED_BITRATE: u64 = 75;
 /// No "auto": the core starts an embedded stream with "auto" as H.264, which would hide H.265.
 /// [`codecs`] leaves out AV1 where the TV says it cannot decode it.
 pub const CODECS: [(&str, &str); 3] = [("h264", "H.264"), ("h265", "H.265"), ("av1", "AV1")];
+/// Not offered with H.264: the server sends only the top half of each 4K picture then, whatever it
+/// is asked for. The TV fills the rest with noise and falls seconds behind.
+const NOT_IN_H264: &str = "3840x2160";
 /// The TV's video paths: Starfish (media pipeline, H.264/H.265, HDR) or NDL (direct decoder,
 /// H.264 only), which moonlight-tv uses on webOS 4 for latency.
 pub const PLAYERS: [(&str, &str); 2] = [("starfish", "Starfish"), ("ndl", "NDL (H.264 only)")];
@@ -234,9 +237,12 @@ impl StreamSettings {
         settings
     }
 
-    /// The [`RESOLUTIONS`] the account's membership includes.
+    /// The [`RESOLUTIONS`] the account's membership includes and the server streams in the codec
+    /// chosen.
     pub fn resolutions(&self) -> Vec<&'static str> {
-        let included: Vec<&str> = RESOLUTIONS.iter().map(|(v, _)| *v).filter(|r| plan_fps(&self.plan, r).is_some()).collect();
+        let streams = |r: &&str| self.codec != "h264" || *r != NOT_IN_H264;
+        let included: Vec<&str> =
+            RESOLUTIONS.iter().map(|(v, _)| *v).filter(streams).filter(|r| plan_fps(&self.plan, r).is_some()).collect();
         if included.is_empty() { vec![RESOLUTIONS[0].0] } else { included }
     }
 
@@ -254,7 +260,7 @@ impl StreamSettings {
         bitrates_in(decoder_config(), &self.codec)
     }
 
-    /// Lowers the resolution to the biggest the membership includes, and the frame rate and
+    /// Lowers the resolution to the biggest the membership and the codec allow, and the frame rate and
     /// bitrate to the most the decoder and the membership take, after a change of size, codec or
     /// account.
     pub fn fit_to_decoder(&mut self) {
@@ -435,6 +441,18 @@ mod tests {
         assert_eq!((settings.resolution.as_str(), settings.fps), ("2560x1440", 60));
         settings.resolution = "1920x1080".into();
         assert_eq!(settings.frame_rates(), [30, 60]);
+    }
+
+    #[test]
+    fn h264_stops_at_1440p() {
+        let mut settings = StreamSettings { resolution: "3840x2160".into(), fps: 60, codec: "h265".into(), ..StreamSettings::default() };
+        settings.fit_to_decoder();
+        assert_eq!(settings.resolution, "3840x2160");
+        settings.codec = "h264".into();
+        settings.fit_to_decoder();
+        assert_eq!((settings.resolution.as_str(), settings.fps), ("2560x1440", 60));
+        settings.codec = "av1".into();
+        assert!(settings.resolutions().contains(&"3840x2160"));
     }
 
     #[test]
