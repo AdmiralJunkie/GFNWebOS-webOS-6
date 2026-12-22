@@ -19,6 +19,8 @@ const TOOL_SIZE: f32 = 24.0;
 const SEARCH_W: f32 = 460.0;
 const GRID_TOP: f32 = 216.0;
 const GRID_BOTTOM: f32 = 1000.0;
+/// The rows LB and RB move by: about the rows the grid shows.
+const PAGE_ROWS: usize = ((GRID_BOTTOM - GRID_TOP) / ROW_H + 0.5) as usize;
 const GENRE_MENU_W: f32 = 520.0;
 const GENRE_ROW_H: f32 = 64.0;
 const GENRE_ROWS_SHOWN: usize = 10;
@@ -305,6 +307,17 @@ impl Library {
         }
     }
 
+    /// LB or RB on a controller: a screenful of rows at once, in the same column. False when the
+    /// grid doesn't have the focus.
+    pub fn page(&mut self, forward: bool) -> bool {
+        let count = self.view.len();
+        if !matches!(self.focus, Focus::Grid) || self.genre_menu.is_some() || count == 0 {
+            return false;
+        }
+        self.selected = paged(self.selected, count, forward);
+        true
+    }
+
     /// Scrolls towards the selected row; true while still moving.
     fn follow_selection(&mut self) -> bool {
         if self.view.is_empty() {
@@ -328,6 +341,19 @@ impl Library {
             self.scroll = target;
             false
         }
+    }
+}
+
+/// A page of rows from `selected` in a grid of `count` tiles, keeping the column where it can.
+fn paged(selected: usize, count: usize, forward: bool) -> usize {
+    let step = PAGE_ROWS.max(1) * COLUMNS;
+    if forward {
+        let last_row = (count - 1) / COLUMNS * COLUMNS;
+        (selected + step).min(last_row + selected % COLUMNS).min(count - 1).max(selected)
+    } else if selected >= step {
+        selected - step
+    } else {
+        selected % COLUMNS
     }
 }
 
@@ -846,6 +872,21 @@ fn hdr_badge(p: &mut Painter, window: &mut Window, tile: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lb_and_rb_move_a_page_in_the_same_column() {
+        let step = PAGE_ROWS * COLUMNS;
+        assert!(PAGE_ROWS >= 1);
+        assert_eq!(paged(2, 100, true), 2 + step);
+        assert_eq!(paged(2 + step, 100, false), 2);
+        // Near the top: the first row, same column.
+        assert_eq!(paged(COLUMNS + 3, 100, false), 3);
+        // Near the end: the last row, same column, or the last tile when that row is short.
+        assert_eq!(paged(91, 100, true), 97);
+        assert_eq!(paged(95, 100, true), 99);
+        assert_eq!(paged(99, 100, true), 99);
+        assert_eq!(paged(0, 1, true), 0);
+    }
 
     fn game(title: &str, genres: &[&str]) -> Game {
         Game {

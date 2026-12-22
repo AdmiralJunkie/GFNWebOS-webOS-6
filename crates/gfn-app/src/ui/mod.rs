@@ -53,6 +53,23 @@ const MARGIN: f32 = 96.0;
 
 const HINT_FOR: Duration = Duration::from_secs(6);
 
+/// A held controller direction moves the menus again after this, as a remote's arrows do (the TV
+/// repeats those itself)...
+const REPEAT_AFTER: Duration = Duration::from_millis(400);
+/// ...then this often...
+const REPEAT_EVERY: Duration = Duration::from_millis(150);
+/// ...and this often once held this long, to cross a long library.
+const REPEAT_FAST: Duration = Duration::from_millis(70);
+const FAST_AFTER: Duration = Duration::from_millis(1500);
+
+/// A direction held on a controller's pad or left stick.
+#[derive(Debug, Clone, Copy)]
+struct Held {
+    nav: Nav,
+    since: Instant,
+    next: Instant,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Nav {
     Up,
@@ -261,6 +278,7 @@ pub struct App {
     playing: String,
     mouse: (f32, f32),
     stick: (i8, i8),
+    held: Option<Held>,
     clock: Instant,
     /// Developer aid: save the frame drawn at this time to this file, then exit.
     screenshot: Option<(Instant, PathBuf)>,
@@ -328,6 +346,7 @@ impl App {
             playing: String::new(),
             mouse: (-1.0, -1.0),
             stick: (0, 0),
+            held: None,
             clock: Instant::now(),
             screenshot: None,
         }
@@ -477,6 +496,8 @@ impl App {
 
     /// The app went off screen or came back: the session lets its stream go after a while away.
     pub fn set_backgrounded(&mut self, background: bool) {
+        // Off screen the controllers' events don't come here, their releases neither.
+        self.held = None;
         if let Some(handle) = &self.session {
             handle.set_background(background);
         }
@@ -801,6 +822,7 @@ impl App {
 
     /// Everything but controller hot-plug and quit, which the main loop owns.
     pub fn event(&mut self, event: InputEvent, input: &mut InputCapture, window: &Window) {
+        self.track_held(&event);
         if self.stream_has_input() && self.keyboard.is_some() {
             match event {
                 InputEvent::Text(text) => input.type_text(text.as_str()),
@@ -864,6 +886,12 @@ impl App {
             }
             return;
         }
+        if let InputEvent::ControllerButton { button: button @ (9 | 10), pressed: true, .. } = event {
+            if matches!(self.screen, Screen::Settings) && self.menu.is_none() && self.diagnostics.is_none() {
+                self.settings_section(button == 10);
+                return;
+            }
+        }
         if matches!(self.screen, Screen::Library) && self.menu.is_none() && self.notes.is_none() && self.profiles.is_none() {
             if self.keyboard.is_some() {
                 self.library_typing(event);
@@ -877,6 +905,12 @@ impl App {
             if play {
                 self.library_play();
                 return;
+            }
+            if let InputEvent::ControllerButton { button: button @ (9 | 10), pressed: true, .. } = event {
+                if self.library.detail.is_none() && self.library.page(button == 10) {
+                    self.dirty = true;
+                    return;
+                }
             }
         }
         match event {
@@ -896,6 +930,54 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Which direction a controller holds, whatever screen its events go to.
+    fn track_held(&mut self, event: &InputEvent) {
+        let now = Instant::now();
+        let start = |nav| Some(Held { nav, since: now, next: now + REPEAT_AFTER });
+        match *event {
+            InputEvent::ControllerButton { button: button @ 11..=14, pressed, .. } => {
+                let nav = [Nav::Up, Nav::Down, Nav::Left, Nav::Right][usize::from(button - 11)];
+                if pressed {
+                    self.held = start(nav);
+                } else if self.held.is_some_and(|held| held.nav == nav) {
+                    self.held = None;
+                }
+            }
+            InputEvent::ControllerAxis { axis: axis @ (0 | 1), value, .. } => {
+                let navs = if axis == 0 { [Nav::Left, Nav::Right] } else { [Nav::Up, Nav::Down] };
+                let nav = if value > STICK_THRESHOLD {
+                    Some(navs[1])
+                } else if value < -STICK_THRESHOLD {
+                    Some(navs[0])
+                } else {
+                    None
+                };
+                match nav {
+                    Some(nav) if self.held.map(|held| held.nav) != Some(nav) => self.held = start(nav),
+                    None if self.held.is_some_and(|held| navs.contains(&held.nav)) => self.held = None,
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Moves again while a controller direction is held; called on every pass of the main loop.
+    pub fn repeat_held(&mut self) {
+        let Some(held) = self.held else { return };
+        if self.stream_has_input() || self.keyboard.is_some() {
+            self.held = None;
+            return;
+        }
+        let now = Instant::now();
+        if now < held.next {
+            return;
+        }
+        let every = if now - held.since >= FAST_AFTER { REPEAT_FAST } else { REPEAT_EVERY };
+        self.held = Some(Held { next: now + every, ..held });
+        self.nav(held.nav);
     }
 
     fn nav_of(&mut self, event: InputEvent) -> Option<Nav> {
@@ -2029,6 +2111,17 @@ impl App {
     /// The rows of the section shown.
     fn settings_rows(&self) -> &'static [SettingRow] {
         self.settings_tab.rows()
+    }
+
+    /// LB or RB in Settings: the next or the previous section, from its tabs or any row.
+    fn settings_section(&mut self, forward: bool) {
+        let tab = settings::step(&SettingsTab::ALL, self.settings_tab, forward);
+        if tab != self.settings_tab {
+            self.settings_tab = tab;
+            self.settings_focus = 0;
+            self.settings_on_tabs |= tab.rows().is_empty();
+            self.dirty = true;
+        }
     }
 
     fn settings_nav(&mut self, nav: Nav) {

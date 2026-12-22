@@ -502,6 +502,7 @@ fn run(args: &[String]) -> Result<(), String> {
         if app.is_streaming() && preview.is_none() {
             app.show_mouse(input.mouse_mode(), input.mouse_position(1920, 1080));
         }
+        app.repeat_held();
         app.poll_keyboard(&window);
         // Off screen the window, its pointer and its video plane are left alone: on a webOS 23 TV
         // the app died touching them there. Back on screen it draws again (Foreground above).
