@@ -12,6 +12,46 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-12-21
+
+### English
+
+#### Added
+- 1440p at 120 fps with H.265, on webOS 6 and newer.
+- A maximum bitrate of 100 Mbps, on TVs that list it.
+- The foot of each screen shows the buttons of your controller, Xbox or PlayStation, or of your remote. Settings, General lets you choose one.
+- Hold a direction on a controller to keep moving. LB/RB (L1/R1) jump a page in the library and change section in Settings.
+- **Try the vibration** in Settings, Play.
+
+#### Fixed
+- Closing the app off screen or during a game no longer crashes.
+- Quitting a game from its own menu goes back to your library instead of trying to reconnect.
+- The TV gets its picture mode back after a game that ended in HDR.
+- A vibration goes to the right motor on PlayStation-type controllers: light ones feel light again.
+- Controllers that also act as a keyboard, such as the Xbox Elite Series 2, are recognised.
+- If the TV can't show a stream, the app says what to change instead of waiting for ever.
+- H.264 is offered up to 1440p: in 4K the server sends only half of each picture. 4K needs H.265 or AV1.
+- Correction to 1.4.2: Xbox controllers over Bluetooth do not vibrate on webOS 26. PlayStation-type ones do.
+
+### Español
+
+#### Novedades
+- 1440p a 120 fps con H.265, desde webOS 6.
+- Bitrate máximo de 100 Mbps, en las TV que lo declaran.
+- El pie de cada pantalla muestra los botones de tu mando, Xbox o PlayStation, o de tu control remoto. En Configuración, General puedes elegir uno.
+- Deja presionada una dirección en el mando para seguir moviéndote. LB/RB (L1/R1) avanzan una página en la biblioteca y cambian de sección en Configuración.
+- **Probar la vibración** en Configuración, Juego.
+
+#### Correcciones
+- Cerrar la app en segundo plano o durante una partida ya no la hace fallar.
+- Salir de un juego desde su propio menú vuelve a tu biblioteca, en vez de intentar reconectar.
+- La TV recupera su modo de imagen después de un juego que terminó en HDR.
+- La vibración llega al motor correcto en los mandos tipo PlayStation: las suaves vuelven a sentirse suaves.
+- Se reconocen los mandos que también funcionan como teclado, como el Xbox Elite Series 2.
+- Si la TV no puede mostrar una transmisión, la app dice qué cambiar en vez de esperar sin fin.
+- H.264 se ofrece hasta 1440p: en 4K el servidor envía solo la mitad de cada imagen. 4K necesita H.265 o AV1.
+- Corrección sobre la 1.4.2: los mandos de Xbox por Bluetooth no vibran en webOS 26. Los tipo PlayStation sí.
+
 ## [1.4.2] - 2026-12-21
 
 ### English
@@ -278,7 +318,8 @@ La primera versión de GFNwebOS.
 - Tirones cada medio segundo por Wi-Fi: la búsqueda de Wi-Fi Direct se pausa durante el juego.
 - Tiempos de cuadro parejos para el decodificador cuando los cuadros llegan desiguales por Wi-Fi.
 
-[Unreleased]: https://github.com/Maurxp/GFNwebOS/compare/v1.4.2...HEAD
+[Unreleased]: https://github.com/Maurxp/GFNwebOS/compare/v1.4.3...HEAD
+[1.4.3]: https://github.com/Maurxp/GFNwebOS/compare/v1.4.2...v1.4.3
 [1.4.2]: https://github.com/Maurxp/GFNwebOS/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/Maurxp/GFNwebOS/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.3.0...v1.4.0
