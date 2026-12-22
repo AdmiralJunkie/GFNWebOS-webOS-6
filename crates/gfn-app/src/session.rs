@@ -18,6 +18,8 @@ use crate::lang::{self, Language, tr};
 use crate::{Update, Updates};
 use crate::settings::StreamSettings;
 
+/// CloudMatch's status of a session that is over.
+const ENDED: i64 = 7;
 const POLL_INTERVAL: Duration = Duration::from_millis(1500);
 const ENGINE_PROTOCOL_VERSION: u64 = 7;
 const SECOND: Duration = if cfg!(test) { Duration::from_millis(1) } else { Duration::from_secs(1) };
@@ -300,6 +302,8 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
     let mut picture = (game_mode(), hdr_game_mode());
     // Times the seat was asked for since a stream last held.
     let mut asked = 0;
+    // The service closed the session itself, as when the player quits the game from its own menu.
+    let mut session_over = false;
     let outcome = loop {
         send(Progress::Status(tr!("Connecting", "Conectando").into()));
         let prepared = call("streamer.prepare", json!({"session": ready_session, "runtimeCapabilities": capabilities}), 15)?;
@@ -309,9 +313,19 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
         let error = match started {
             Ok(_) => {
                 send(Progress::Started);
-                match pump_engine(&engine_events, quit, background, send) {
+                match pump_engine(&engine_events, quit, background, send, &|| seat.ended()) {
                     Stream::Over(outcome) => break outcome,
-                    Stream::Lost(error) => error,
+                    Stream::SessionOver(outcome) => {
+                        session_over = true;
+                        break outcome;
+                    }
+                    Stream::Lost(error) => match seat.ended() {
+                        Some(outcome) => {
+                            session_over = true;
+                            break outcome;
+                        }
+                        None => error,
+                    },
                     Stream::Away => {
                         eprintln!("background: the app was away {BACKGROUND_GRACE:?}, stream let go and the seat kept");
                         send(Progress::Paused);
@@ -364,7 +378,13 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
     let (sdr_mode, hdr_mode) = picture;
     drop(hdr_mode);
     let _ = engine_call(&mut engine, json!({"type": "stop", "reason": "user"}));
-    let stopped = seat.stop();
+    let mut stopped = seat.stop();
+    if session_over {
+        // Asked all the same, so that the core forgets it; that nothing was left to release is no error.
+        if let Err(error) = std::mem::replace(&mut stopped, Ok(())) {
+            println!("the closed session: {error}");
+        }
+    }
     let shutdown = command(json!({"type": "shutdown"})).map(|shutdown| engine.handle(shutdown));
     drop(sdr_mode);
     shutdown?;
@@ -551,6 +571,29 @@ impl Seat<'_> {
         }
     }
 
+    /// Whether the service says the session is over, and how: `Ok` when the player quit the game from
+    /// its own menu, which needs no message, and the error when another device took the account.
+    /// `None` while it is open, or when there is no answer or an unclear one: the game may be running.
+    fn ended(&self) -> Option<Result<(), String>> {
+        let params = json!({"sessionId": self.id(), "streamingBaseUrl": self.session["streamingBaseUrl"]});
+        let asked = Instant::now();
+        let ended = match (self.call)("session.poll", params, 5) {
+            Ok(polled) => {
+                let over = polled["session"].is_null() && !polled["termination"].is_null() || polled["session"]["status"].as_i64() == Some(ENDED);
+                over.then_some(Ok(()))
+            }
+            Err(error) if error.contains("BY_ANOTHER_CLIENT") => Some(Err(error)),
+            Err(error) => is_over(&error).then_some(Ok(())),
+        };
+        let said = match &ended {
+            Some(Ok(())) => "over",
+            Some(Err(_)) => "taken by another device",
+            None => "open, or nothing",
+        };
+        eprintln!("no picture arrives; the service says the session is {said} ({:?})", asked.elapsed());
+        ended
+    }
+
     fn stop(&mut self) -> Result<(), String> {
         if std::mem::replace(&mut self.stopped, true) {
             return Ok(());
@@ -575,6 +618,8 @@ fn is_over(error: &str) -> bool {
 
 enum Stream {
     Over(Result<(), String>),
+    /// The service closed the session: see [`Seat::ended`].
+    SessionOver(Result<(), String>),
     /// Nothing arrives from the server any more, though nobody ended the session.
     Lost(String),
     /// The app has been in the background [`BACKGROUND_GRACE`].
@@ -615,8 +660,40 @@ fn lost(event: &Value) -> Option<String> {
 /// How often the stream's numbers go to the log, where they outlive the stats overlay.
 const STATS_EVERY: Duration = Duration::from_secs(10);
 
-fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, background: &AtomicBool, send: &Report<'_>) -> Stream {
+/// When the stream goes quiet, the service is asked about the session after this long, and again
+/// after twice as long each time.
+const QUIET: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 2500 });
+
+/// Tells a stream gone quiet from one that never started or that the app itself keeps off screen.
+/// The server sends pictures even of a still screen, so none at all means that the network is away
+/// or the game was closed.
+#[derive(Default)]
+struct Quiet {
+    since: Option<Instant>,
+    seen: bool,
+    asked: u32,
+}
+
+impl Quiet {
+    /// Whether to ask the service now, given what the last second brought.
+    fn ask(&mut self, pictures: bool, off_screen: bool, now: Instant) -> bool {
+        if pictures || off_screen {
+            self.seen |= pictures;
+            (self.since, self.asked) = (None, 0);
+            return false;
+        }
+        let quiet = now.duration_since(*self.since.get_or_insert(now));
+        let due = self.seen && quiet >= QUIET * (1 << self.asked.min(6));
+        self.asked += u32::from(due);
+        due
+    }
+}
+
+/// Follows a stream to its end. `ended` asks the service about the session ([`Seat::ended`]): the engine
+/// can't tell a closed game from a lost network, and tries for 16 s to get either back.
+fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, background: &AtomicBool, send: &Report<'_>, ended: &dyn Fn() -> Option<Result<(), String>>) -> Stream {
     let mut logged = Instant::now();
+    let mut quiet = Quiet::default();
     let mut away_since: Option<Instant> = None;
     loop {
         if quit.load(Ordering::Relaxed) {
@@ -654,6 +731,12 @@ fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, background: &AtomicB
             }
             "telemetry" => {
                 let stats = Stats::from_telemetry(&event);
+                let pictures = stats.fps.is_some_and(|fps| fps > 0.0);
+                if quiet.ask(pictures, background.load(Ordering::Relaxed), Instant::now())
+                    && let Some(outcome) = ended()
+                {
+                    return Stream::SessionOver(outcome);
+                }
                 if logged.elapsed() >= STATS_EVERY {
                     logged = Instant::now();
                     eprintln!("{}", stats.log_line());
@@ -728,6 +811,68 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_game_is_told_from_a_quiet_network_by_the_service_alone() {
+        let ended = |answer: Result<Value, String>| {
+            let call = |method: &str, _: Value, _: u64| {
+                assert_eq!(method, "session.poll");
+                answer.clone()
+            };
+            Seat { call: &call, release: &call, session: json!({"sessionId": "seat"}), stopped: true }.ended()
+        };
+        assert_eq!(ended(Ok(json!({"session": null, "termination": {"status": 7}}))), Some(Ok(())));
+        assert_eq!(ended(Ok(json!({"session": {"sessionId": "seat", "status": 7}}))), Some(Ok(())));
+        assert_eq!(ended(Err("upstream_error (410 Gone)".into())), Some(Ok(())));
+        // The player is told this one.
+        let taken = "upstream_error (410 Gone): SESSION_TERMINATED_BY_ANOTHER_CLIENT".to_owned();
+        assert_eq!(ended(Err(taken.clone())), Some(Err(taken)));
+        assert_eq!(ended(Ok(json!({"session": {"sessionId": "seat", "status": 3}}))), None);
+        assert_eq!(ended(Ok(json!({"session": {"sessionId": "seat", "status": 9}}))), None);
+        assert_eq!(ended(Ok(Value::Null)), None);
+        assert_eq!(ended(Err("network_error: unreachable".into())), None);
+    }
+
+    #[test]
+    fn a_quiet_stream_is_asked_about_less_and_less() {
+        let start = Instant::now();
+        let at = |quiets: u32| start + QUIET * quiets;
+        let mut quiet = Quiet::default();
+        assert!(!quiet.ask(false, false, at(0)));
+        assert!(!quiet.ask(false, false, at(5)), "no picture yet: the game is still loading");
+        assert!(!quiet.ask(true, false, at(6)));
+        assert!(!quiet.ask(false, false, at(7)));
+        assert!(quiet.ask(false, false, at(8)));
+        assert!(!quiet.ask(false, false, at(8)));
+        assert!(quiet.ask(false, false, at(9)));
+        assert!(!quiet.ask(false, false, at(10)));
+        assert!(quiet.ask(false, false, at(11)));
+        assert!(!quiet.ask(false, true, at(40)), "off screen the pictures are left out on purpose");
+        assert!(!quiet.ask(false, false, at(41)));
+    }
+
+    #[test]
+    fn a_stream_that_goes_quiet_ends_when_the_game_was_closed() {
+        let (events_tx, events) = channel();
+        let feeder = std::thread::spawn(move || {
+            for fps in std::iter::once(60.0).chain([0.0; 200]) {
+                if events_tx.send(json!({"type": "telemetry", "framesPerSecond": fps})).is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let asked = std::cell::Cell::new(0);
+        let answer = || {
+            asked.set(asked.get() + 1);
+            (asked.get() == 2).then_some(Ok(()))
+        };
+        let outcome = pump_engine(&events, &AtomicBool::new(false), &AtomicBool::new(false), &|_| {}, &answer);
+        drop(events);
+        feeder.join().unwrap();
+        assert!(matches!(outcome, Stream::SessionOver(Ok(()))));
+        assert_eq!(asked.get(), 2);
+    }
+
+    #[test]
     fn only_a_connection_the_engine_gave_up_on_is_a_lost_stream() {
         let event = |kind: &str, code: &str| json!({"type": kind, "code": code, "message": "m"});
         assert_eq!(lost(&event("error", "nvst-recovery-exhausted")).as_deref(), Some("m"));
@@ -760,12 +905,12 @@ mod tests {
         let (events_tx, events) = channel();
         let background = AtomicBool::new(true);
         let started = Instant::now();
-        assert!(matches!(pump_engine(&events, &AtomicBool::new(false), &background, &|_| {}), Stream::Away));
+        assert!(matches!(pump_engine(&events, &AtomicBool::new(false), &background, &|_| {}, &|| Some(Ok(()))), Stream::Away));
         assert!(started.elapsed() >= BACKGROUND_GRACE);
         // Back on screen in time: the stream goes on.
         background.store(false, Ordering::Relaxed);
         events_tx.send(json!({"type": "status", "status": "stopped"})).unwrap();
-        assert!(matches!(pump_engine(&events, &AtomicBool::new(false), &background, &|_| {}), Stream::Over(Ok(()))));
+        assert!(matches!(pump_engine(&events, &AtomicBool::new(false), &background, &|_| {}, &|| Some(Ok(()))), Stream::Over(Ok(()))));
     }
 
     #[test]
