@@ -161,6 +161,6 @@ impl App {
                 p.image(window, texture, qr, 255);
             }
         }
-        p.text(window, tr!("OK or Back  Close", "OK o Atrás  Cerrar"), BOX.x + BOX.w - PAD, BOX.y + BOX.h - PAD - 10.0, 26.0, DIM, false, Align::Right);
+        hints::draw(p, window, tr!(&[(Key::Back, "Close")], &[(Key::Back, "Cerrar")]), BOX.x + BOX.w - PAD, BOX.y + BOX.h - PAD - 10.0, 26.0, DIM);
     }
 }

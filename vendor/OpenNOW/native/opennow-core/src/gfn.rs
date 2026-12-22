@@ -1534,9 +1534,11 @@ impl GfnService {
         let token = session.tokens.service_token();
         let base = provider_streaming_base(&session.provider)?;
         let url = self.server_info_url(&base)?;
+        // gfn-webos: asked as the native client that creates the sessions (cloudmatch's headers),
+        // not as a browser, so the list is the one the service keeps for the client that plays.
         let response = client
             .get(url)
-            .headers(lcars_headers(token, "BROWSER", "WEBRTC", false)?)
+            .headers(lcars_headers(token, "NATIVE", "NVIDIA-CLASSIC", false)?)
             .send()
             .map_err(|error| ServiceError::network("Region discovery failed", error))?;
         if !response.status().is_success() {
@@ -1553,7 +1555,10 @@ impl GfnService {
             });
         }
         let regions = provider_region_entries(&payload);
-        Ok(json!({"regions":regions,"vpcId":vpc_id,"providerIdpId":session.provider.idp_id}))
+        // gfn-webos: what the list left out, and the region the service calls local, for the log.
+        let skipped = skipped_region_entries(&payload);
+        let local = metadata_value(&payload, "local-region");
+        Ok(json!({"regions":regions,"skipped":skipped,"localRegion":local,"vpcId":vpc_id,"providerIdpId":session.provider.idp_id}))
     }
 
     pub fn subscription(&self, settings: &Value) -> Result<Value, ServiceError> {
@@ -3337,6 +3342,42 @@ fn provider_region_entries(payload: &Value) -> Vec<Value> {
             .cmp(right["name"].as_str().unwrap_or(""))
     });
     regions
+}
+
+fn metadata_value<'a>(payload: &'a Value, key: &str) -> Option<&'a str> {
+    payload["metaData"]
+        .as_array()?
+        .iter()
+        .find(|entry| entry["key"] == key)?["value"]
+        .as_str()
+}
+
+/// gfn-webos: the regions `gfn-regions` names that [`provider_region_entries`] could not offer,
+/// with the reason, so a missing region shows up in the app's log instead of vanishing. Only the
+/// host of an address is given.
+fn skipped_region_entries(payload: &Value) -> Vec<Value> {
+    let Some(metadata) = payload["metaData"].as_array() else {
+        return Vec::new();
+    };
+    metadata_value(payload, "gfn-regions")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .filter_map(|name| {
+            let Some(value) = metadata.iter().find(|entry| entry["key"] == name).map(|entry| &entry["value"]) else {
+                return Some(json!({"name":name,"reason":"no address"}));
+            };
+            let Some(value) = value.as_str() else {
+                return Some(json!({"name":name,"reason":"no address"}));
+            };
+            if trusted_streaming_base(value).is_ok() {
+                return None;
+            }
+            let host = url::Url::parse(value.trim()).ok().and_then(|url| url.host_str().map(ToOwned::to_owned));
+            Some(json!({"name":name,"reason":"untrusted address","host":host}))
+        })
+        .collect()
 }
 
 fn provider_result(state: &ServiceState) -> Value {

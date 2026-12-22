@@ -64,6 +64,7 @@ GFNwebOS's own changes to them:
 | A loss the error correction can't repair is noticed at the frame's last packet, and waits 12 ms instead of 52 for a retransmission once the server has shown it sends none | `opennow-streamer-transport/src/nvst.rs` |
 | A send that fails because the network is away for a moment counts as a lost packet, and no longer ends the stream | `opennow-streamer-transport/src/nvst.rs` |
 | More error correction is asked for: 15% of a frame, at least 2 to 6 packets depending on the bitrate | `opennow-streamer-core/src/nvst_rtsp.rs` |
+| The two motors of a PlayStation controller are read in their right order | `opennow-streamer-hid/src/session.rs` |
 | Video packets are decrypted with the ARMv8 AES and PMULL instructions, if the processor has them and they agree with the software | `opennow-streamer-transport/src/gcm.rs`, `gcm_armv8.c` |
 
 [TECHNICAL-NOTES.md](TECHNICAL-NOTES.md) explains the problems behind them.

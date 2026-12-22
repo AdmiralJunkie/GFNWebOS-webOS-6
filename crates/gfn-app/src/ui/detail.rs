@@ -120,15 +120,24 @@ impl Detail {
         }
     }
 
-    fn hint(&self) -> &'static str {
+    fn hint(&self) -> Hints {
         if self.viewer.is_some() {
-            return tr!("Left/Right  Browse     Back  Close", "Izq./Der.  Ver más     Atrás  Cerrar");
+            return tr!(&[(Key::LeftRight, "Browse"), (Key::Back, "Close")], &[(Key::LeftRight, "Ver más"), (Key::Back, "Cerrar")]);
         }
         match self.focus {
-            Focus::Store => tr!("Left/Right  Change the store     Back  Library", "Izq./Der.  Cambiar de tienda     Atrás  Biblioteca"),
-            Focus::Play => tr!("OK  Play     Back  Library", "OK  Jugar     Atrás  Biblioteca"),
-            Focus::Screenshots => tr!("OK  Screenshots     Green  Play     Back  Library", "OK  Capturas     Verde  Jugar     Atrás  Biblioteca"),
-            Focus::Strip(_) => tr!("OK  View     Green  Play     Back  Library", "OK  Ver     Verde  Jugar     Atrás  Biblioteca"),
+            Focus::Store => tr!(
+                &[(Key::LeftRight, "Change the store"), (Key::Back, "Library")],
+                &[(Key::LeftRight, "Cambiar de tienda"), (Key::Back, "Biblioteca")]
+            ),
+            Focus::Play => tr!(&[(Key::Ok, "Play"), (Key::Back, "Library")], &[(Key::Ok, "Jugar"), (Key::Back, "Biblioteca")]),
+            Focus::Screenshots => tr!(
+                &[(Key::Ok, "Screenshots"), (Key::Play, "Play"), (Key::Back, "Library")],
+                &[(Key::Ok, "Capturas"), (Key::Play, "Jugar"), (Key::Back, "Biblioteca")]
+            ),
+            Focus::Strip(_) => tr!(
+                &[(Key::Ok, "View"), (Key::Play, "Play"), (Key::Back, "Library")],
+                &[(Key::Ok, "Ver"), (Key::Play, "Jugar"), (Key::Back, "Biblioteca")]
+            ),
         }
     }
 }
@@ -567,9 +576,13 @@ impl App {
         game.screenshots =
             (1..=12).map(|i| format!("{images}/screenshots_{i:02}.jpg")).filter(|path| std::path::Path::new(path).exists()).collect();
         game.description = Some(
-            "Cyberpunk 2077 is an open-world, action-adventure RPG set in the dark future of Night City — a dangerous \
-             megalopolis obsessed with power, glamor, and ceaseless body modification."
-                .into(),
+            tr!(
+                "Cyberpunk 2077 is an open-world, action-adventure RPG set in the dark future of Night City — a dangerous \
+                 megalopolis obsessed with power, glamor, and ceaseless body modification.",
+                "Cyberpunk 2077 es un RPG de acción y aventura en mundo abierto, ambientado en el oscuro futuro de Night \
+                 City: una megalópolis peligrosa, obsesionada con el poder, el glamur y la modificación corporal."
+            )
+            .into(),
         );
         game.rating = Some("PEGI 18".into());
         game.released = Some("2020-12-10T00:00:00.000000+0000".into());

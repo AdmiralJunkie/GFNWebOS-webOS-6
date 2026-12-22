@@ -134,6 +134,55 @@ pub fn backgrounded() -> bool {
     BACKGROUNDED.load(Ordering::Relaxed)
 }
 
+/// Whether this TV's video pipeline has ever said that it showed a picture. Until it has, a new
+/// decoder that shows nothing can't be told from a TV whose pipeline doesn't say so (as webOS 5
+/// and newer seemed before the app read their numbering), and it is not given up on.
+static REPORTS_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// Whether H.265 above Full HD may go faster than 60 fps by declaring it as 4K at 60 fps, which has
+/// more pixels a second. Declared as what it is, 1440p at 120 fps is refused ("Resource Allocation
+/// Error"); declared as 4K at 60 it plays on webOS 26 (75NU855BPSA).
+static FAST_1440P: AtomicBool = AtomicBool::new(false);
+/// A stream declared like that never showed a picture.
+static FAST_1440P_REFUSED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_fast_1440p(on: bool) {
+    FAST_1440P.store(on, Ordering::Relaxed);
+}
+
+/// Not again in this run once the TV refused it.
+pub fn fast_1440p() -> bool {
+    FAST_1440P.load(Ordering::Relaxed) && !FAST_1440P_REFUSED.load(Ordering::Relaxed)
+}
+
+pub fn fast_1440p_refused() -> bool {
+    FAST_1440P_REFUSED.load(Ordering::Relaxed)
+}
+
+#[cfg_attr(not(all(target_os = "linux", target_arch = "arm")), allow(dead_code))]
+fn refuse_fast_1440p(error: &str) {
+    if !FAST_1440P_REFUSED.swap(true, Ordering::Relaxed) {
+        eprintln!("starfish: no more than 60 fps above Full HD from now on: {error}");
+    }
+}
+
+/// The picture to declare for a stream when not its own: see [`FAST_1440P`].
+pub fn declared_picture(h265: bool, width: u32, height: u32, fps: u32) -> Option<(u32, u32, u32)> {
+    let rate = |w: u32, h: u32, fps: u32| u64::from(w) * u64::from(h) * u64::from(fps);
+    let above_full_hd = width > 1920 || height > 1088;
+    (h265 && above_full_hd && fps > 60 && rate(width, height, fps) <= rate(3840, 2160, 60)).then_some((3840, 2160, 60))
+}
+
+/// From the app's data directory as it starts: an earlier run saw pictures reported.
+pub fn set_reports_shown(reports: bool) {
+    REPORTS_SHOWN.store(reports, Ordering::Relaxed);
+}
+
+/// To remember for the next runs.
+pub fn reports_shown() -> bool {
+    REPORTS_SHOWN.load(Ordering::Relaxed)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decoded {
     Accepted,
@@ -294,5 +343,20 @@ impl MediaBackendSession for Session {
         if let Some(audio) = &self.audio {
             audio.stop();
         }
+    }
+}
+
+#[cfg(test)]
+mod declared {
+    use super::declared_picture;
+
+    #[test]
+    fn only_h265_above_full_hd_and_60_fps_is_declared_as_4k() {
+        assert_eq!(declared_picture(true, 2560, 1440, 120), Some((3840, 2160, 60)));
+        assert_eq!(declared_picture(false, 2560, 1440, 120), None);
+        assert_eq!(declared_picture(true, 2560, 1440, 60), None);
+        assert_eq!(declared_picture(true, 1920, 1080, 120), None);
+        // More than 4K at 60 fps would give the decoder.
+        assert_eq!(declared_picture(true, 3840, 2160, 120), None);
     }
 }

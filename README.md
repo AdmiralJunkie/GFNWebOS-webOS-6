@@ -12,7 +12,7 @@ couch-friendly UI made for the remote and game controllers.
 [![CI](https://github.com/Maurxp/GFNwebOS/actions/workflows/ci.yml/badge.svg)](https://github.com/Maurxp/GFNwebOS/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/Maurxp/GFNwebOS?label=release)](https://github.com/Maurxp/GFNwebOS/releases/latest)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
-![Platform: LG webOS 4.x](https://img.shields.io/badge/platform-LG%20webOS%204.x-a50034)
+![Platform: LG webOS 4 and newer](https://img.shields.io/badge/platform-LG%20webOS%204%2B-a50034)
 ![Written in Rust](https://img.shields.io/badge/written%20in-Rust-b7410e)
 
 **English** · [Español](docs/README.es.md)
@@ -92,8 +92,8 @@ written in Rust:
   </tr>
 </table>
 
-<sub>The library picture was taken on an LG 65UM7400PDA; the rest come from the desktop simulator
-with sample data. Game names and artwork belong to their owners, see the
+<sub>The pictures come from the desktop simulator, which draws what the TV does, with sample data.
+Game names and artwork belong to their owners, see the
 [disclaimer](#disclaimer-and-trademarks).</sub>
 
 ## Features
@@ -112,7 +112,8 @@ with sample data. Game names and artwork belong to their owners, see the
 - A **detail screen** per game: description, age rating, release date, last played, publisher and
   developer, **RTX / Reflex / HDR** badges, the store version to launch (Steam, Epic, GOG…) and a
   full-screen screenshot viewer.
-- **Green** on the remote starts the selected game straight from the grid.
+- **Green** on the remote, or X/□ on a controller, starts the selected game straight from the grid.
+  LB/RB (L1/R1) move a page at a time, and a held direction keeps moving.
 
 ### Streaming
 - Hardware decoding through **Starfish**: H.264, H.265, AV1 (on TVs that list it) and **HDR10**.
@@ -122,12 +123,14 @@ with sample data. Game names and artwork belong to their owners, see the
   processor's own AES instructions, NVIDIA Reflex at every frame rate, and the TV's **Game** picture
   mode during a stream, in SDR and HDR, given back afterwards.
 - **4K at 60 fps** and **1080p at 120 fps**, where the membership and the game offer them: at 120 fps
-  the picture reaches the screen about 20 ms sooner, even on a 60 Hz TV.
+  the picture reaches the screen about 20 ms sooner, even on a 60 Hz TV. On webOS 6 and newer, **1440p at
+  120 fps** too, with H.265. 4K needs H.265 or AV1; H.264 goes up to 1440p.
 - Settings in sections: **Picture** (resolution from 720p to 4K, 30/60/120 fps, bitrate from 10 to 75
-  Mbps, 50 by default, codec, HDR, video player), **Play** (server region per provider, Steam in Big
-  Picture or desktop mode, the TV's Game mode, controller vibration), **General** (language,
-  diagnostics) and **My account**. Only what your TV's decoder can play and your membership includes
-  is offered.
+  Mbps, or 100 where the TV lists it, 50 by default, codec, HDR, video player), **Play** (server
+  region per provider, with each region's ping and, on Automatic, which one has the lowest ping now,
+  Steam in Big Picture or desktop mode, the TV's Game mode, controller vibration and its test),
+  **General** (language, buttons shown, diagnostics) and **My account**. Only what your TV's decoder
+  can play and your membership includes is offered.
 - **My account**: the membership, the play time left, when the period ends and the best picture it
   includes.
 - HDR is requested only for games that have it, and the stream keeps the resolution you chose.
@@ -137,19 +140,28 @@ with sample data. Game names and artwork belong to their owners, see the
 - Robust playback: the decoder is reopened after another app took the screen, when a game changes
   resolution or from HDR to SDR, and when frames stop arriving. Short packet losses are repaired
   without a pause.
-- If the internet drops for a moment, the app goes back to the same game by itself when it can.
+- If the internet drops for a moment, the app goes back to the same game by itself when it can. Quit
+  the game from its own menu, and the app goes back to your library.
+- **Home pauses the game**: off screen the game's sound stops and the controllers work the TV's
+  menus. Back within a minute, you go on playing; later, the app takes your seat up again without a
+  queue. After 10 minutes away the session closes so it doesn't spend your playtime.
 
 ### Input
 - **Bluetooth controllers** paired from the app's Controllers screen (some LG TVs, such as the C9,
   won't pair a game controller from their own menu). Pair one once, and it connects again when you
   switch it on with the app open. Tested with a DualSense and an Xbox One controller.
+- **Your buttons on screen**: the foot of each screen names the buttons of what you used last, an
+  Xbox controller, a PlayStation one or the remote. Settings can fix one of them.
 - **In-game menu**: Back on the remote, or the PS/Xbox button on the controller.
 - **Mouse mode**: pick "Use as a mouse" in the in-game menu. The stick or the remote's arrows
   move the pointer, A clicks, B right-clicks, the right stick scrolls.
 - The **Magic Remote** as a mouse, scaled to the stream's resolution; the pointer hides when idle.
 - **Colour keys**: Red for stats, Green for the on-screen keyboard (or Play in the library), Blue for
-  right-click.
-- **Vibration** for controllers plugged in by USB cable, with a switch in Settings.
+  right-click. Letters, numbers and symbols from the on-screen keyboard reach the game as key
+  presses, so code boxes that only read keys take them too; accents and ñ go as text. A remote
+  without colour keys finds stats and the keyboard in the in-game menu.
+- **Vibration** for Xbox-type controllers plugged in by USB cable, and on webOS 26 also for
+  PlayStation-type ones over Bluetooth, with a switch and a test in Settings.
 - The TV stays awake while a controller is in use.
 
 ### Language
@@ -172,19 +184,24 @@ with sample data. Game names and artwork belong to their owners, see the
 
 ## Supported TVs
 
-GFNwebOS is built for **LG TVs with webOS 4.x** (2018–2019 models), installed in Developer Mode or on
-a rooted TV. That is the only version it is made for and tested on.
+GFNwebOS runs on **LG TVs with webOS 4 and newer**, installed in Developer Mode or on a rooted TV. It
+is tested on two TVs, with webOS 4.10 (2019) and webOS 26; the upstream project played on webOS 4.5
+and a user plays on webOS 23. Since 1.4.1 the app reads the video pipeline's messages the way webOS 5
+and newer number them ([technical notes](docs/TECHNICAL-NOTES.md#webos-5-and-newer)).
 
-**On webOS 5 and newer, compatibility is unknown.** The app may install and still not open, or not
-play, because those versions change how the media pipeline hands out decoders. If you try it, a
-[report](https://github.com/Maurxp/GFNwebOS/issues) with your TV's model and webOS version helps.
+The versions in between (webOS 5, 6, 22, 24 and 25) haven't been tried by this project yet and should
+work, but a model may still not open or not play. If you try one, a
+[report](https://github.com/Maurxp/GFNwebOS/issues) with your TV's model and webOS version, and the
+report from Settings → General → Diagnostics, helps.
 
 | TV | Board | webOS | Status |
 | --- | --- | --- | --- |
 | LG 65UM7400PDA (2019) | k5lp (Realtek) | 4.10.2 | ✅ Main test TV: sign-in, library, streaming in SDR and HDR, 4K60 and 1080p120, controllers, Wi-Fi |
 | LG OLED55C9PLA (2019) | O18 | 4.5 | ✅ Tested by the upstream project, see [technical notes](docs/TECHNICAL-NOTES.md#tested-hardware) |
 | Other models | | 4.x | ❔ Should work; reports are welcome |
-| Any model | | 5 or newer | ❔ Unknown |
+| LG 75NU855BPSA | RTD2875Q (Realtek) | webOS 26 (11.0.1) | ✅ Second test TV: streaming in SDR and HDR, 4K60, 1440p120 and 1080p120, Bluetooth controllers, PlayStation-type ones with vibration |
+| Challenger LED43HWSMARTBT (not LG) | | webOS 23 (8.4.9) | ⚠️ Reported by a user, last with 1.4.2: plays 1080p60 in H.265 and AV1, with a wired Xbox-type controller |
+| Other models | | 5 or newer | ❔ Should work; reports are welcome |
 
 > [!NOTE]
 > 2019 TVs with a **Realtek board (k5lp, k3lp)**, such as the UM7400 series, need a **rooted TV** with
@@ -255,8 +272,8 @@ Every version and what changed in it is in the [changelog](CHANGELOG.md).
 
 ## Building from source
 
-The TV build runs on Linux or macOS (on Windows, through WSL 2) with Rust nightly and the webosbrew NDK; a Docker image with
-everything ready is included, and the same UI runs as a **desktop simulator**.
+The TV build runs on Linux or macOS (on Windows, through WSL 2) with Rust nightly and the webosbrew
+NDK; a Docker image with everything ready is included, and the same UI runs as a **desktop simulator**.
 
 ```sh
 git clone https://github.com/Maurxp/GFNwebOS.git
@@ -286,11 +303,12 @@ The OpenNOW core can do these, but GFNwebOS doesn't offer them yet:
 
 - Browsing the store catalog, favourites and collections (only your own library is shown).
 - Connecting and syncing Steam, Epic or Ubisoft accounts.
-- The parental PIN, pinging server regions, subscription and play-time details.
+- The parental PIN.
 - Microphone and voice chat; screenshots and recording.
 
-Not tried yet: free-tier accounts (ads in the queue) and most TV models. 4K and 120 fps were tried
-on one TV only ([technical notes](docs/TECHNICAL-NOTES.md#4k-and-120-fps)).
+Free-tier accounts play, as a user reported with Digevo and NVIDIA accounts; most TV models are not
+tried yet. 4K and 120 fps were tried on two TVs only
+([technical notes](docs/TECHNICAL-NOTES.md#4k-and-120-fps)).
 Issues and pull requests are welcome: see [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
 
 ## Credits

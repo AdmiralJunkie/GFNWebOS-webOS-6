@@ -151,6 +151,10 @@ pub enum Icon {
     Controller,
     Update,
     Person,
+    /// A PlayStation controller's face buttons, drawn for the button hints.
+    Cross,
+    Circle,
+    Square,
 }
 
 impl Icon {
@@ -160,6 +164,9 @@ impl Icon {
             Icon::Controller => include_bytes!("../../../assets/icons/controller.svg"),
             Icon::Update => include_bytes!("../../../assets/icons/arrow-up.svg"),
             Icon::Person => include_bytes!("../../../assets/icons/person.svg"),
+            Icon::Cross => include_bytes!("../../../assets/icons/ps-cross.svg"),
+            Icon::Circle => include_bytes!("../../../assets/icons/ps-circle.svg"),
+            Icon::Square => include_bytes!("../../../assets/icons/ps-square.svg"),
         }
     }
 }

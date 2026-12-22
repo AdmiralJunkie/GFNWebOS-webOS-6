@@ -12,6 +12,50 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### English
+
+Everything new in the original GFNwebOS up to its 1.4.3.
+
+#### Added
+- Home pauses the game: off screen its sound stops and your controllers work the TV's menus. Back within a minute, you go on playing; after that, the app takes your seat up again without a queue. After 10 minutes away the session closes so it doesn't spend your playtime.
+- Settings show each server region's ping, and with Automatic they name the region with the lowest ping at that moment.
+- The foot of each screen shows the buttons of your controller, Xbox or PlayStation, or of your remote. Settings, General lets you choose one.
+- Hold a direction on a controller to keep moving. LB/RB (L1/R1) jump a page in the library and change section in Settings.
+- **Try the vibration** in Settings, Play. On webOS 26, PlayStation-type controllers vibrate over Bluetooth too.
+
+#### Changed
+- Letters, numbers and symbols typed on the on-screen keyboard reach the game as key presses, so verification code boxes take them.
+- If a TV can't play 1440p at 120 fps, the setting goes back to 60 fps and a message says so.
+- When the account starts playing on another device, the app says so.
+
+#### Fixed
+- Closing the app off screen or during a game no longer crashes.
+- The TV gets its picture mode back after a game that ended in HDR.
+- Vibration stops when it should and goes to the right motor on PlayStation-type controllers.
+- A button no longer stays held when the controller loses events.
+
+### Español
+
+Todo lo nuevo del GFNwebOS original hasta su versión 1.4.3.
+
+#### Novedades
+- Home pausa el juego: fuera de pantalla se corta su sonido y tus mandos manejan los menús de la TV. Si vuelves antes de un minuto, sigues jugando; después, la app retoma tu lugar sin fila. Tras 10 minutos fuera, la sesión se cierra para no gastar tu tiempo de juego.
+- Configuración muestra el ping de cada región del servidor, y en Automático dice cuál tiene el menor ping en ese momento.
+- El pie de cada pantalla muestra los botones de tu mando, Xbox o PlayStation, o de tu control remoto. En Configuración, General puedes elegir uno.
+- Deja presionada una dirección en el mando para seguir moviéndote. LB/RB (L1/R1) avanzan una página en la biblioteca y cambian de sección en Configuración.
+- **Probar la vibración** en Configuración, Juego. En webOS 26, los mandos tipo PlayStation también vibran por Bluetooth.
+
+#### Cambios
+- Las letras, números y símbolos del teclado en pantalla llegan al juego como pulsaciones de teclas, así que las casillas de códigos de verificación los reciben.
+- Si una TV no puede reproducir 1440p a 120 fps, el ajuste vuelve a 60 fps y un mensaje lo dice.
+- Cuando la cuenta empieza a jugar en otro dispositivo, la app lo dice.
+
+#### Correcciones
+- Cerrar la app en segundo plano o durante una partida ya no la hace fallar.
+- La TV recupera su modo de imagen después de un juego que terminó en HDR.
+- La vibración para cuando debe y llega al motor correcto en los mandos tipo PlayStation.
+- Un botón ya no queda presionado cuando el mando pierde eventos.
+
 ## [1.4.4] - 2026-12-19
 
 ### English

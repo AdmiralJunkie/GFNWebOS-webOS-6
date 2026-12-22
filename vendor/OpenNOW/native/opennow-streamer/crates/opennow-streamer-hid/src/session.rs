@@ -4,8 +4,9 @@ use crate::{InventoryView, SdlDeviceClaim, SonyCapability, SonySnapshot};
 pub const DS4_OUTPUT_REPORT_ID: u8 = 5;
 pub const DS4_OUTPUT_ENABLE_BIT: u8 = 0x01;
 pub const DS4_OUTPUT_MIN_BYTES: usize = 6;
-pub const DS4_OUTPUT_LOW_BYTE: usize = 4;
-pub const DS4_OUTPUT_HIGH_BYTE: usize = 5;
+/// The right motor comes first: the small, high-frequency one. Then the left, large one.
+pub const DS4_OUTPUT_HIGH_BYTE: usize = 4;
+pub const DS4_OUTPUT_LOW_BYTE: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SonyRumble {
@@ -514,8 +515,8 @@ mod tests {
             Some(SonyRumble {
                 slot: 0,
                 incarnation: 5,
-                low_frequency: 0x4000,
-                high_frequency: 0x8000,
+                low_frequency: 0x8000,
+                high_frequency: 0x4000,
             })
         );
         assert_eq!(session.take_output(&[5, 0x00, 0, 0, 0x40, 0x80], 6), None);

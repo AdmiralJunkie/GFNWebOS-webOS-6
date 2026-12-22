@@ -231,6 +231,9 @@ struct Worker {
     known: Vec<Known>,
     ops: HashMap<String, Op>,
     failures: HashMap<String, String>,
+    /// The last failure of a quiet reconnect per device: the same one every few seconds is not
+    /// worth a line each time.
+    quiet_failures: HashMap<String, String>,
     /// Paired from this screen: listed even when they do not look like controllers.
     paired_here: HashSet<String>,
     unavailable: Option<String>,
@@ -257,6 +260,7 @@ impl Worker {
             known: Vec::new(),
             ops: HashMap::new(),
             failures: HashMap::new(),
+            quiet_failures: HashMap::new(),
             paired_here: HashSet::new(),
             unavailable: None,
             searching: None,
@@ -349,7 +353,13 @@ impl Worker {
 
     fn fail(&mut self, address: &str, message: String) {
         let quiet = self.ops.remove(address).is_some_and(|op| op.quiet);
-        eprintln!("bluetooth: {address}: {message}");
+        let repeated = quiet && self.quiet_failures.get(address) == Some(&message);
+        if !repeated {
+            eprintln!("bluetooth: {address}: {message}{}", if quiet { " (said once while it repeats)" } else { "" });
+        }
+        if quiet {
+            self.quiet_failures.insert(address.to_owned(), message.clone());
+        }
         if !quiet {
             self.failures.insert(address.to_owned(), message);
         }
@@ -369,6 +379,11 @@ impl Worker {
                     let before = std::mem::replace(&mut self.known, devices.iter().filter_map(known).collect());
                     self.check_unblock(&before);
                     self.seen_connected.extend(self.known.iter().filter(|k| k.connected).map(|k| k.address.clone()));
+                    // A device that connected may fail anew later: that is worth a line again.
+                    let connected: Vec<String> = self.known.iter().filter(|k| k.connected).map(|k| k.address.clone()).collect();
+                    for address in connected {
+                        self.quiet_failures.remove(&address);
+                    }
                     self.settle();
                 }
             }

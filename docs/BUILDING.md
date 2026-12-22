@@ -108,6 +108,8 @@ cargo run -p gfn-app --features sim
 Options:
 
 - `--language en|es` picks the interface's language.
+- `--buttons xbox|playstation|remote` picks which buttons the hints at the foot of the screens show
+  (`auto`, the default, follows what was used last).
 - `--window WxH` sets the window size (1280x720 by default). The window draws at the display's full
   pixel density, so on a Retina screen it draws 2560x1440 pixels.
 - `--screenshot FILE.png` saves a screenshot and quits; with it the window may be bigger than your

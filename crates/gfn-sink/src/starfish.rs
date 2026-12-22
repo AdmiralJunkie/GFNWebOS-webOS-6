@@ -35,6 +35,8 @@ struct StarfishDecoder {
     codec: VideoCodec,
     /// The player can change the size of the picture.
     adaptive: bool,
+    /// Declared as another picture than its own ([`crate::declared_picture`]).
+    borrowed: bool,
     pacer: Pacer,
     last_index: Option<u32>,
     /// Frames taken since one was last shown.
@@ -71,13 +73,18 @@ impl StarfishDecoder {
     fn check_shown(&mut self) -> Result<Decoded, String> {
         // A shown frame is reported every fifth of a second.
         let (ask, give_up) = (self.fps * 2 / 5, self.fps * 3 / 2);
-        // A decoder that has never shown a picture gets longer: the first can take a moment while
-        // the pipeline starts. One that takes a stream it can't show (4K H.264 on an OLED48A16LA)
-        // would otherwise leave "Starting the stream" up for good while the sound plays.
         if self.presented == 0 {
-            if self.unshown == NEVER_SHOWN_SECONDS * self.fps {
+            // A stream the TV takes but can't show (4K H.264 on an LG OLED with webOS 6) would
+            // leave "Starting the stream" up for good with the sound playing. The first picture
+            // can take a moment, so a fresh decoder gets longer, and only on a TV known to report
+            // the pictures it shows.
+            if crate::reports_shown() && self.unshown == NEVER_SHOWN_SECONDS * self.fps {
                 self.report_stopped();
-                return Err(format!("the TV showed no picture in {NEVER_SHOWN_SECONDS} s; try H.265 or a lower resolution"));
+                let error = format!("the TV showed no picture in {NEVER_SHOWN_SECONDS} s");
+                if self.borrowed {
+                    crate::refuse_fast_1440p(&error);
+                }
+                return Err(error);
             }
             return Ok(Decoded::Accepted);
         }
@@ -241,6 +248,9 @@ impl VideoDecoder for StarfishDecoder {
         for event in self.video.events().try_iter() {
             match event {
                 Event::FrameReady { pts } => {
+                    if self.presented == 0 {
+                        crate::set_reports_shown(true);
+                    }
                     self.presented += 1;
                     self.unshown = 0;
                     let now = i64::try_from(self.opened.elapsed().as_nanos()).unwrap_or(i64::MAX);
@@ -286,6 +296,9 @@ impl VideoDecoder for StarfishDecoder {
             crate::set_picture_stats(Some(stats));
         }
         if let Some(error) = pipeline_error {
+            if self.borrowed && self.presented == 0 {
+                crate::refuse_fast_1440p(&error);
+            }
             return Err(error);
         }
         if !restart && self.tuning.1.elapsed() >= Duration::from_secs(1) {
@@ -326,26 +339,30 @@ pub fn decoder_factory(app_id: String, display: Rect) -> Arc<DecoderFactory> {
         };
         let mut payload = LoadPayload::live(codec, config.width, config.height, config.fps);
         payload.adaptive = needs_envelope(config.width, config.height, config.fps);
-        // A picture bigger than Full HD at more than 60 fps (1440p120) is refused at load when
-        // declared as it is ("601 Resource Allocation Error", an OLED48A16LA and a UM7400), as the
-        // pipeline allocates the decoder against the declared envelope. Declared as the decoder's 4K60
-        // resource, which has the pixel rate for it, the OLED48A16LA plays it: 120 fps, about 30 ms
-        // display lag, through HDR and SDR restarts.
-        if config.fps > 60 && (config.width > 1920 || config.height > 1088) {
-            (payload.width, payload.height, payload.fps) = (3840, 2160, 60);
-            eprintln!("starfish: {}x{}@{} declared as a 3840x2160@60 envelope", config.width, config.height, config.fps);
+        if crate::fast_1440p() {
+            payload.envelope = crate::declared_picture(codec == VideoCodec::H265, config.width, config.height, config.fps);
         }
+        if let Some((width, height, fps)) = payload.envelope {
+            eprintln!("starfish: {}x{} at {} fps declared as {width}x{height} at {fps} fps", config.width, config.height, config.fps);
+        }
+        let borrowed = payload.envelope.is_some();
         let payload = tuned(payload);
         let adaptive = payload.adaptive;
         let video = StarfishVideo::open(OpenConfig {
             app_id: app_id.clone(),
             payload,
             display,
+        })
+        .inspect_err(|error| {
+            if borrowed {
+                crate::refuse_fast_1440p(error);
+            }
         })?;
         Ok(Box::new(StarfishDecoder {
             video,
             codec,
             adaptive,
+            borrowed,
             pacer: Pacer::new(config.fps),
             last_index: None,
             unshown: 0,

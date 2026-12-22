@@ -115,8 +115,8 @@ fn network() -> String {
     lines.join("\n")
 }
 
-/// Names, USB ids and capabilities (the `B:` bitmaps: which buttons and axes) of the input devices;
-/// no device addresses (`P:` and `U:` are left out).
+/// Names, USB ids and what each input device declares (the `B:` lines: its keys, buttons and
+/// axes); no device addresses (the `P:` and `U:` lines are left out).
 fn controllers() -> String {
     let devices = std::fs::read_to_string("/proc/bus/input/devices").unwrap_or_default();
     devices

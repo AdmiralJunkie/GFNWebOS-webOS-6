@@ -12,7 +12,7 @@ interfaz pensada para el control remoto y los mandos.
 [![CI](https://github.com/Maurxp/GFNwebOS/actions/workflows/ci.yml/badge.svg)](https://github.com/Maurxp/GFNwebOS/actions/workflows/ci.yml)
 [![Última versión](https://img.shields.io/github/v/release/Maurxp/GFNwebOS?label=versi%C3%B3n)](https://github.com/Maurxp/GFNwebOS/releases/latest)
 [![Licencia: GPL-3.0-or-later](https://img.shields.io/badge/licencia-GPL--3.0--or--later-blue)](../LICENSE)
-![Plataforma: LG webOS 4.x](https://img.shields.io/badge/plataforma-LG%20webOS%204.x-a50034)
+![Plataforma: LG webOS 4 o más nuevo](https://img.shields.io/badge/plataforma-LG%20webOS%204%2B-a50034)
 ![Escrito en Rust](https://img.shields.io/badge/escrito%20en-Rust-b7410e)
 
 [English](../README.md) · **Español**
@@ -72,7 +72,7 @@ GFNwebOS es una app nativa escrita en Rust:
     <td><img src="screenshots/es/signin.jpg" alt="Iniciar sesión con un código"><br><sub><b>Inicia sesión desde el celular</b> con un código o código QR</sub></td>
   </tr>
   <tr>
-    <td><img src="screenshots/es/settings.jpg" alt="Ajustes"><br><sub><b>Ajustes</b>: imagen, juego, general y Mi cuenta, por secciones</sub></td>
+    <td><img src="screenshots/es/settings.jpg" alt="Configuración"><br><sub><b>Configuración</b>: imagen, juego, general y Mi cuenta, por secciones</sub></td>
     <td><img src="screenshots/es/controllers.jpg" alt="Emparejar un mando"><br><sub><b>Empareja mandos Bluetooth</b> desde la app</sub></td>
   </tr>
   <tr>
@@ -92,8 +92,8 @@ GFNwebOS es una app nativa escrita en Rust:
   </tr>
 </table>
 
-<sub>La foto de la biblioteca se tomó en un LG 65UM7400PDA; el resto viene del simulador de escritorio
-con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus dueños; ver el
+<sub>Las capturas vienen del simulador de escritorio, que dibuja lo mismo que la TV, con datos de
+ejemplo. Los nombres y carátulas de los juegos pertenecen a sus dueños; ver el
 [descargo](#descargo-de-responsabilidad-y-marcas).</sub>
 
 ## Funciones
@@ -112,7 +112,8 @@ con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus du
 - Una **pantalla de detalles** por juego: descripción, clasificación por edad, fecha de lanzamiento,
   última vez jugado, distribuidora y desarrolladora, insignias **RTX / Reflex / HDR**, la versión de
   tienda que se abre (Steam, Epic, GOG…) y un visor de capturas a pantalla completa.
-- La tecla **verde** del control inicia el juego seleccionado desde la cuadrícula.
+- La tecla **verde** del control, o X/□ en un mando, inicia el juego seleccionado desde la
+  cuadrícula. LB/RB (L1/R1) avanzan una página, y al dejar presionada una dirección se sigue moviendo.
 
 ### Streaming
 - Decodificación por hardware con **Starfish**: H.264, H.265, AV1 (en televisores que lo admiten) y
@@ -122,12 +123,14 @@ con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus du
   instrucciones AES del procesador de la TV, NVIDIA Reflex en cualquier tasa de cuadros y el modo de
   imagen **Juego** de la TV durante la partida, en SDR y HDR, que se devuelve al terminar.
 - **4K a 60 fps** y **1080p a 120 fps**, si la membresía y el juego los ofrecen: a 120 fps la imagen
-  llega a la pantalla unos 20 ms antes, incluso en una TV de 60 Hz.
-- Ajustes por secciones: **Imagen** (resolución de 720p a 4K, 30/60/120 fps, tasa de bits de 10 a 75
-  Mbps, 50 por defecto, códec, HDR, reproductor de video), **Juego** (región del servidor por
-  proveedor, Steam en Big Picture o en escritorio, el modo Juego de la TV, vibración del mando),
-  **General** (idioma, diagnóstico) y **Mi cuenta**. Solo se ofrece lo que el decodificador de tu TV
-  puede reproducir y lo que incluye tu membresía.
+  llega a la pantalla unos 20 ms antes, incluso en una TV de 60 Hz. Desde webOS 6, también **1440p a
+  120 fps**, con H.265. 4K necesita H.265 o AV1; H.264 llega hasta 1440p.
+- Configuración por secciones: **Imagen** (resolución de 720p a 4K, 30/60/120 fps, tasa de bits de 10
+  a 75 Mbps, o 100 si la TV lo declara, 50 por defecto, códec, HDR, reproductor de video), **Juego**
+  (región del servidor por proveedor, con el ping de cada región y, en Automática, cuál tiene el menor
+  ping en ese momento, Steam en Big Picture o en escritorio, el modo Juego de la TV, la vibración del
+  mando y su prueba), **General** (idioma, botones en pantalla, diagnóstico) y **Mi cuenta**. Solo se
+  ofrece lo que el decodificador de tu TV puede reproducir y lo que incluye tu membresía.
 - **Mi cuenta**: la membresía, el tiempo de juego restante, cuándo termina el periodo y la mejor
   imagen que incluye.
 - El HDR se pide solo para juegos que lo tienen, y la transmisión mantiene la resolución elegida.
@@ -138,19 +141,30 @@ con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus du
 - Reproducción robusta: el decodificador se reabre tras volver de otra app, cuando un juego cambia de
   resolución o de HDR a SDR, y cuando dejan de llegar cuadros. Las pérdidas cortas de paquetes se
   reparan sin pausas.
-- Si el internet se cae un momento, la app vuelve sola a la misma partida cuando es posible.
+- Si el internet se cae un momento, la app vuelve sola a la misma partida cuando es posible. Si sales
+  del juego desde su propio menú, la app vuelve a tu biblioteca.
+- **Home pausa el juego**: fuera de pantalla se corta el sonido del juego y los mandos manejan los
+  menús de la TV. Si vuelves antes de un minuto, sigues jugando; después, la app retoma tu lugar sin
+  fila. Tras 10 minutos fuera, la sesión se cierra para no gastar tu tiempo de juego.
 
 ### Controles
 - **Mandos Bluetooth** emparejados desde la pantalla Controles de la app (algunos televisores LG, como el
   C9, no emparejan mandos desde su propio menú). Se empareja una vez y vuelve a conectarse al encenderlo
   con la app abierta. Probado con un DualSense y un mando de Xbox One.
+- **Tus botones en pantalla**: el pie de cada pantalla nombra los botones de lo último que usaste: un
+  mando de Xbox, uno de PlayStation o el control remoto. En Configuración puedes fijar uno.
 - **Menú en el juego**: Atrás en el control remoto, o el botón PS/Xbox del mando.
 - **Modo mouse**: elige "Usar como ratón" en el menú del juego. La palanca o las flechas del control
   mueven el puntero, A hace clic, B clic derecho, la palanca derecha desplaza.
 - El **Magic Remote** como mouse, a la escala de la transmisión; el puntero se oculta si no se usa.
 - **Teclas de colores**: roja para estadísticas, verde para el teclado en pantalla (o Jugar en la
-  biblioteca), azul para clic derecho.
-- **Vibración** para mandos conectados por cable USB, con un interruptor en Ajustes.
+  biblioteca), azul para clic derecho. Las letras, números y símbolos del teclado en pantalla llegan
+  al juego como pulsaciones de teclas, así que también los toman las casillas de códigos que solo
+  leen teclas; las tildes y la ñ van como texto. Con un control sin teclas de colores, las
+  estadísticas y el teclado están en el menú del juego.
+- **Vibración** para mandos tipo Xbox conectados por cable USB, y en webOS 26 también para los tipo
+  PlayStation por Bluetooth, con un interruptor y una prueba en
+  Configuración.
 - La TV no se suspende mientras se usa un mando.
 
 ### Idioma
@@ -159,12 +173,12 @@ con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus du
   (Latinoamérica, México y luego España) cuando el servicio lo ofrece.
 
 ### Ayuda
-- **Diagnóstico**, en Ajustes, crea un informe de las tres últimas ejecuciones de la app, la TV, su
-  red y tus ajustes, sin correos, contraseñas ni el nombre del Wi-Fi. Un celular en el mismo Wi-Fi lo
+- **Diagnóstico**, en Configuración, crea un informe de las tres últimas ejecuciones de la app, la
+  TV, su red y tus ajustes, sin correos, contraseñas ni el nombre del Wi-Fi. Un celular en el mismo Wi-Fi lo
   descarga escaneando un código QR, para enviarlo al desarrollador cuando algo falla.
 
 ### Actualizaciones
-- La versión, el commit y la fecha al pie de Ajustes.
+- La versión, el commit y la fecha al pie de Configuración.
 - Revisa si hay [versiones nuevas](https://github.com/Maurxp/GFNwebOS/releases) al abrir y dos veces
   al día. Si hay una, muestra las novedades en el idioma de la interfaz y ofrece **Actualizar ahora** o
   **Más tarde**. Nada se instala hasta que tú lo elijas.
@@ -173,19 +187,25 @@ con datos de ejemplo. Los nombres y carátulas de los juegos pertenecen a sus du
 
 ## Televisores compatibles
 
-GFNwebOS está hecho para **televisores LG con webOS 4.x** (modelos 2018–2019), instalado en modo
-desarrollador o en una TV con root. Es la única versión para la que está hecho y en la que se prueba.
+GFNwebOS funciona en **televisores LG con webOS 4 o más nuevo**, instalado en modo desarrollador o en
+una TV con root. Se prueba en dos televisores, con webOS 4.10 (2019) y webOS 26; el proyecto original
+jugó en webOS 4.5 y un usuario juega en webOS 23. Desde la 1.4.1 la app lee los mensajes del
+reproductor de video como los numeran webOS 5 y posteriores
+([notas técnicas](TECHNICAL-NOTES.md#webos-5-and-newer)).
 
-**En webOS 5 y versiones más nuevas, la compatibilidad es desconocida.** La app puede instalarse y aun
-así no abrir, o no reproducir, porque esas versiones cambian cómo se asignan los decodificadores. Si la
-pruebas, ayuda un [reporte](https://github.com/Maurxp/GFNwebOS/issues) con el modelo y la versión de webOS.
+Las versiones intermedias (webOS 5, 6, 22, 24 y 25) aún no las ha probado este proyecto y deberían
+funcionar, pero un modelo todavía podría no abrir o no reproducir. Si pruebas una, ayuda un
+[reporte](https://github.com/Maurxp/GFNwebOS/issues) con el modelo y la versión de webOS, y el informe
+de Configuración → General → Diagnóstico.
 
 | Televisor | Placa | webOS | Estado |
 | --- | --- | --- | --- |
 | LG 65UM7400PDA (2019) | k5lp (Realtek) | 4.10.2 | ✅ TV de pruebas principal: inicio de sesión, biblioteca, streaming SDR y HDR, 4K60 y 1080p120, mandos, Wi-Fi |
 | LG OLED55C9PLA (2019) | O18 | 4.5 | ✅ Probado por el proyecto original, ver [notas técnicas](TECHNICAL-NOTES.md#tested-hardware) |
 | Otros modelos | | 4.x | ❔ Debería funcionar; se agradecen reportes |
-| Cualquier modelo | | 5 o más nuevo | ❔ Desconocido |
+| LG 75NU855BPSA | RTD2875Q (Realtek) | webOS 26 (11.0.1) | ✅ Segunda TV de pruebas: streaming SDR y HDR, 4K60, 1440p120 y 1080p120, mandos Bluetooth, los tipo PlayStation con vibración |
+| Challenger LED43HWSMARTBT (no es LG) | | webOS 23 (8.4.9) | ⚠️ Reportado por un usuario, por último con la 1.4.2: reproduce 1080p60 en H.265 y AV1, con un mando tipo Xbox por cable |
+| Otros modelos | | 5 o más nuevo | ❔ Debería funcionar; se agradecen reportes |
 
 > [!NOTE]
 > Los televisores 2019 con **placa Realtek (k5lp, k3lp)**, como la serie UM7400, necesitan **root** y el
@@ -273,11 +293,12 @@ El núcleo de OpenNOW puede hacer esto, pero GFNwebOS aún no lo ofrece:
 
 - Explorar el catálogo de la tienda, favoritos y colecciones (solo se muestra tu biblioteca).
 - Vincular y sincronizar cuentas de Steam, Epic o Ubisoft.
-- PIN parental, medir el ping a las regiones, datos de suscripción y tiempo de juego.
+- PIN parental.
 - Micrófono y chat de voz; capturas y grabación.
 
-Sin probar aún: cuentas gratuitas (anuncios en la fila) y la mayoría de modelos de TV. 4K y 120 fps
-se probaron en una sola TV ([notas técnicas](TECHNICAL-NOTES.md#4k-and-120-fps)).
+Las cuentas gratuitas funcionan, según reportó un usuario con cuentas de Digevo y NVIDIA; la mayoría
+de modelos de TV aún no se han probado. 4K y 120 fps se probaron solo en dos TV
+([notas técnicas](TECHNICAL-NOTES.md#4k-and-120-fps)).
 Los reportes y pull requests son bienvenidos: ver [docs/CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Créditos

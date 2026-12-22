@@ -1,7 +1,7 @@
 //! GeForce NOW for LG webOS.
 //!
 //!     gfn-app [--core PATH] [--data-dir DIR] [--codec C] [--max-bitrate MBPS] [--verbose]
-//!             [--language en|es]
+//!             [--language en|es] [--buttons auto|xbox|playstation|remote]
 //!             [--screenshot FILE.png [--screenshot-after SECONDS]] [--preview SCREEN]
 //!             [--window WxH]
 //!
@@ -118,7 +118,8 @@ fn config(args: &[String]) -> Result<account::Config, String> {
     Ok(account::Config { core, data_dir, verbose })
 }
 
-/// The saved streaming settings, with `--codec`, `--max-bitrate` and `--language` overriding them for this run.
+/// The saved streaming settings, with `--codec`, `--max-bitrate`, `--language` and `--buttons`
+/// overriding them for this run.
 fn stream_settings(args: &[String], path: &std::path::Path) -> Result<settings::StreamSettings, String> {
     let mut stream = settings::StreamSettings::load(path);
     if let Some(codec) = flag(args, "--codec") {
@@ -129,6 +130,12 @@ fn stream_settings(args: &[String], path: &std::path::Path) -> Result<settings::
     }
     if let Some(code) = flag(args, "--language") {
         stream.language = lang::Language::from_code(code).ok_or_else(|| format!("--language {code}: expected en or es"))?;
+    }
+    if let Some(buttons) = flag(args, "--buttons") {
+        if !ui::hints::CHOICES.iter().any(|(value, ..)| *value == buttons) {
+            return Err(format!("--buttons {buttons}: expected auto, xbox, playstation or remote"));
+        }
+        stream.buttons = buttons.to_owned();
     }
     lang::set(stream.language);
     Ok(stream)
@@ -227,16 +234,60 @@ fn main() {
     }
 }
 
+/// Reads the TV's `sdkVersion` (4.10.0 on webOS 4.10, 8.x on webOS 23) and passes its major
+/// number to the video pipeline, and to `file` for the next runs. Without it the pipeline goes by
+/// the video plane it finds.
+fn tell_the_webos_version(file: &std::path::Path) {
+    let keys = serde_json::json!({"keys": ["sdkVersion"]});
+    match gfn_luna::request("luna://com.webos.service.tv.systemproperty/getSystemInfo", &keys, std::time::Duration::from_secs(5)) {
+        Ok(info) => {
+            let version = info["sdkVersion"].as_str().unwrap_or_default();
+            match webos_major(version) {
+                Some(major) => {
+                    println!("webOS: sdk {version}, callbacks in webOS {} numbering", if major >= 5 { 5 } else { 4 });
+                    gfn_starfish::set_webos_major(major);
+                    gfn_sink::set_fast_1440p(settings::plays_1440p_as_4k(major));
+                    let known = std::fs::read_to_string(file).unwrap_or_default();
+                    if known != major.to_string()
+                        && let Err(error) = std::fs::write(file, major.to_string())
+                    {
+                        eprintln!("{}: {error}", file.display());
+                    }
+                }
+                None => eprintln!("webOS: no version in sdkVersion {version:?}"),
+            }
+        }
+        Err(error) => eprintln!("webOS: system info: {error}"),
+    }
+}
+
+/// The major number of an `sdkVersion` such as "4.10.0".
+fn webos_major(version: &str) -> Option<u32> {
+    version.split('.').next()?.trim().parse().ok().filter(|&major| major > 0)
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     let config = config(args)?;
     println!("gfn-webos {} {} {}", release::VERSION, release::COMMIT, release::COMMIT_DATE);
     println!("data directory: {}", config.data_dir.display());
+    // Whether an earlier run saw this TV report the pictures it shows (gfn_sink::reports_shown).
+    let reports_shown = config.data_dir.join("reports-shown-pictures");
+    gfn_sink::set_reports_shown(reports_shown.exists());
+    // The webOS an earlier run found: the settings are read before the TV says it.
+    let webos_file = config.data_dir.join("webos-major");
+    if let Some(major) = std::fs::read_to_string(&webos_file).ok().and_then(|text| text.trim().parse().ok()) {
+        gfn_sink::set_fast_1440p(settings::plays_1440p_as_4k(major));
+    }
     settings::remember_data_dir(&config.data_dir);
     if TV && let Some(file) = settings::picture_modes_file() {
         gfn_luna::picture::restore_left_over(&file);
     }
     if TV {
         gfn_sink::set_hdr_listener(Some(gfn_luna::picture::hdr_on_screen));
+    }
+    if TV {
+        // Which webOS, for how the video pipeline numbers its callbacks; long before a stream.
+        std::thread::spawn(move || tell_the_webos_version(&webos_file));
     }
     if TV {
         println!("decodes AV1: {}", settings::tv_decodes_av1());
@@ -314,6 +365,13 @@ fn run(args: &[String]) -> Result<(), String> {
         app.screenshot_after(std::time::Duration::from_secs_f64(delay), PathBuf::from(path));
     }
     let mut video = false;
+    // Whether the app is off screen (the Home button, another app in front).
+    let mut backgrounded = false;
+    // Whether the controllers may vibrate now, as last told to them.
+    let mut rumble_allowed = false;
+    let mut was_streaming = false;
+    // Whether a game was streamed in this run, which gave the window a video plane.
+    let mut played = false;
 
     while !app.should_exit() {
         if quit.load(Ordering::Relaxed) {
@@ -340,15 +398,30 @@ fn run(args: &[String]) -> Result<(), String> {
         while let Some(event) = next {
             match event {
                 Some(InputEvent::Quit) => {
+                    // The TV closes apps too, one in the background when memory runs short.
+                    println!("quit: the app was asked to close{}", if backgrounded { " while off screen" } else { "" });
                     quit.store(true, Ordering::Relaxed);
                     app.request_quit();
                 }
                 Some(InputEvent::Background) => {
+                    backgrounded = true;
                     gfn_sink::set_backgrounded(true);
+                    app.set_backgrounded(true);
+                    // Off screen the game gets nothing from the controllers, and the TV gets them
+                    // back to work its own menus.
+                    input.release();
+                    if let Some(pads) = &pads {
+                        pads.set_grab(false);
+                    }
                     app.event(InputEvent::FocusLost, &mut input, &window);
                 }
                 Some(InputEvent::Foreground) => {
+                    backgrounded = false;
                     gfn_sink::set_backgrounded(false);
+                    app.set_backgrounded(false);
+                    if let Some(pads) = &pads {
+                        pads.set_grab(true);
+                    }
                     app.event(InputEvent::FocusGained, &mut input, &window);
                     // The compositor may have dropped the pointer mode and our last frame.
                     apply_pointer(&mut window, &mut cursors, &mut input, pointer);
@@ -379,11 +452,17 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         while let Some(event) = held.take().or_else(|| pads.as_ref().and_then(|pads| pads.try_recv())) {
             match event {
-                PadEvent::Added { id, name } => {
+                PadEvent::Added { id, name, layout, vibrates } => {
                     println!("controller connected: {name}");
                     input.controller_connected(id);
+                    app.controller_connected(id, layout, vibrates);
                 }
-                PadEvent::Removed { id } => input.controller_disconnected(id),
+                PadEvent::Removed { id } => {
+                    input.controller_disconnected(id);
+                    app.controller_disconnected(id);
+                }
+                // The controllers work the TV's own menus meanwhile.
+                PadEvent::Button { .. } | PadEvent::Axis { .. } if backgrounded => {}
                 PadEvent::Button { id, button, pressed, at } => {
                     input.controller_event_at(at);
                     controller_use.button(pressed);
@@ -405,7 +484,31 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             app.update(update, &mut input);
         }
+        if let Some(pads) = &pads {
+            // Only a stream on screen vibrates: not under its menu, not from the background, not
+            // after it ended.
+            let allowed = app.stream_has_input() && !backgrounded;
+            if allowed != rumble_allowed {
+                rumble_allowed = allowed;
+                pads.hold_rumble(!allowed);
+            }
+            if was_streaming && !app.is_streaming() {
+                pads.report_rumble();
+            }
+        }
+        if was_streaming && !app.is_streaming() && gfn_sink::reports_shown() && !reports_shown.exists() {
+            if let Err(error) = std::fs::write(&reports_shown, "") {
+                eprintln!("{}: {error}", reports_shown.display());
+            }
+        }
+        was_streaming = app.is_streaming();
+        played |= was_streaming;
         controller_use.streaming(app.is_streaming());
+        if app.take_rumble_test() {
+            if let Some(pads) = &pads {
+                pads.test_rumble();
+            }
+        }
         if app.take_mouse_toggle() {
             input.set_mouse_mode(!input.mouse_mode());
         }
@@ -415,7 +518,13 @@ fn run(args: &[String]) -> Result<(), String> {
         if app.is_streaming() && preview.is_none() {
             app.show_mouse(input.mouse_mode(), input.mouse_position(1920, 1080));
         }
+        app.repeat_held();
         app.poll_keyboard(&window);
+        // Off screen the window, its pointer and its video plane are left alone: on a webOS 23 TV
+        // the app died touching them there. Back on screen it draws again (Foreground above).
+        if backgrounded {
+            continue;
+        }
         let wanted = if app.stream_has_input() { input.pointer() } else { Pointer::Free };
         if wanted != pointer {
             apply_pointer(&mut window, &mut cursors, &mut input, wanted);
@@ -430,6 +539,16 @@ fn run(args: &[String]) -> Result<(), String> {
             app.mark_dirty();
         }
         app.render(&mut window, video, input.is_captured());
+    }
+    if TV && (backgrounded || played) {
+        // The seat is given back and the picture mode restored by now. Taking the window down
+        // crashed inside the TV's own libraries: on webOS 23 when closed off screen, on webOS 26
+        // when closed over a game. So neither the window nor what they run at exit is touched: the
+        // kernel closes the rest, and the core ends when its input does.
+        println!("quit: closing without taking the window down");
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        // SAFETY: ends the process at once; nothing runs after it.
+        unsafe { libc::_exit(0) };
     }
     Ok(())
 }
@@ -512,4 +631,19 @@ fn backend(audio: Audio) -> (SinkBackend, Option<Frames>) {
 #[cfg(all(not(feature = "sim"), not(all(target_os = "linux", target_arch = "arm"))))]
 fn backend(_: Audio) -> (SinkBackend, Option<Frames>) {
     compile_error!("off the TV, build gfn-app with --features sim");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::webos_major;
+
+    #[test]
+    fn the_webos_major_comes_from_the_sdk_version() {
+        assert_eq!(webos_major("4.10.0"), Some(4));
+        assert_eq!(webos_major("8.4.9"), Some(8));
+        assert_eq!(webos_major("10"), Some(10));
+        assert_eq!(webos_major(""), None);
+        assert_eq!(webos_major("x.1"), None);
+        assert_eq!(webos_major("0.0.1"), None);
+    }
 }

@@ -19,6 +19,10 @@ pub const BITRATES: [u32; 10] = [10, 15, 20, 25, 30, 40, 50, 60, 75, 100];
 /// No "auto": the core starts an embedded stream with "auto" as H.264, which would hide H.265.
 /// [`codecs`] leaves out AV1 where the TV says it cannot decode it.
 pub const CODECS: [(&str, &str); 3] = [("h264", "H.264"), ("h265", "H.265"), ("av1", "AV1")];
+/// Not offered with H.264: the server sends only the top half of each 4K picture then, whatever it
+/// is asked for. Some TVs fill the rest with noise and fall seconds behind; an OLED48A16LA shows
+/// no picture at all.
+const NOT_IN_H264: &str = "3840x2160";
 /// The TV's video paths: Starfish (the media pipeline) or NDL (straight to the decoder, as
 /// moonlight-tv plays), with none, one or two frames held back to hide late frames. On an
 /// OLED48A16LA NDL showed 4K60 about 50 ms sooner than Starfish.
@@ -70,14 +74,13 @@ fn decoder_limit(config: &Value, codec: &str) -> Option<DecoderLimit> {
 /// Whether a stream fits the decoder. A rate above the listed one still fits up to Full HD while
 /// the pixels per second do: a UM7400 lists H.265 at 60 fps, plays 1080p at 120 and refuses 1440p
 /// at 120 ("Resource Allocation Error"), as it gives larger pictures a decoder for 60 fps only.
-fn fits(limit: DecoderLimit, width: u64, height: u64, fps: u64) -> bool {
+/// With `fast_1440p` larger pictures count by their pixels per second too.
+fn fits(limit: DecoderLimit, width: u64, height: u64, fps: u64, fast_1440p: bool) -> bool {
     if width > limit.width || height > limit.height {
         return true; // a size the TV does not list is the server's to scale, not ours to refuse
     }
-    // Higher frame rates up to 2560x1440 while they fit in the decoder's pixel rate. Declared as they
-    // are, 1440p120 is refused at load ("601 Resource Allocation Error", a UM7400 and an OLED48A16LA);
-    // with a 4K60 envelope (gfn-sink's starfish.rs) the OLED48A16LA plays it.
-    fps <= limit.fps || (width <= 2560 && height <= 1440 && width * height * fps <= limit.width * limit.height * limit.fps)
+    let full_hd = (width <= 1920 && height <= 1088) || fast_1440p;
+    fps <= limit.fps || (full_hd && width * height * fps <= limit.width * limit.height * limit.fps)
 }
 
 /// A picture size and frame rate the account's membership includes.
@@ -90,14 +93,6 @@ pub struct PlanSize {
 
 /// The most frames per second the plan gives `resolution`: the best of its sizes that cover it.
 /// `None` when the plan doesn't include it; with no sizes known, no limit.
-/// Whether streams of this codec play at this size on the TV. NVIDIA sends 4K H.264 at level 5.2
-/// (3840x2160, 4 reference frames); an OLED48A16LA's decoder (webOS 6.6) took it without showing a
-/// single picture, although the TV lists H.264 up to 4096x2304, and no TV has shown it yet. 4K
-/// plays with H.265 or AV1, which are also the faster and sharper choices there.
-fn codec_takes(tv: bool, codec: &str, resolution: &str) -> bool {
-    !(tv && codec == "h264" && resolution == "3840x2160")
-}
-
 fn plan_fps(sizes: &[PlanSize], resolution: &str) -> Option<u32> {
     if sizes.is_empty() {
         return Some(u32::MAX);
@@ -113,11 +108,20 @@ fn decoder_config() -> Option<&'static Value> {
         .as_ref()
 }
 
-fn frame_rates_in(config: Option<&Value>, codec: &str, resolution: &str) -> Vec<u32> {
+/// Whether 1440p at 120 fps is worth declaring as 4K at 60 ([`gfn_sink::set_fast_1440p`]): from
+/// webOS 6, and only on a TV that lists H.265 at 60 fps. Tried on webOS 26 and reported to work on an
+/// OLED with webOS 6; a TV that refuses it goes back to 60 fps. Older TVs, and those that list
+/// 120 fps themselves, go on as they were.
+pub fn plays_1440p_as_4k(webos_major: u32) -> bool {
+    webos_major >= 6 && decoder_config().and_then(|config| decoder_limit(config, "h265")).is_some_and(|limit| limit.fps == 60)
+}
+
+fn frame_rates_in(config: Option<&Value>, codec: &str, resolution: &str, fast_1440p: bool) -> Vec<u32> {
+    let fast_1440p = fast_1440p && codec == "h265";
     let size = resolution.split_once('x').and_then(|(w, h)| Some((w.parse::<u64>().ok()?, h.parse::<u64>().ok()?)));
     match (config.and_then(|config| decoder_limit(config, codec)), size) {
         (Some(limit), Some((width, height))) => {
-            let rates: Vec<u32> = FRAME_RATES.iter().copied().filter(|&fps| fits(limit, width, height, fps.into())).collect();
+            let rates: Vec<u32> = FRAME_RATES.iter().copied().filter(|&fps| fits(limit, width, height, fps.into(), fast_1440p)).collect();
             if rates.is_empty() { FRAME_RATES[..1].to_vec() } else { rates }
         }
         _ => FRAME_RATES.to_vec(),
@@ -159,6 +163,9 @@ pub struct StreamSettings {
     pub vibration: bool,
     /// Of the interface and, where they offer it, the games.
     pub language: Language,
+    /// Whose buttons the hints show: `auto` (what was used last), `xbox`, `playstation` or
+    /// `remote`. The TV's, like the language.
+    pub buttons: String,
     /// What the signed-in account's membership includes; empty until the service says, and then
     /// no limit. Not saved: it belongs to the account, not to the TV.
     pub plan: Vec<PlanSize>,
@@ -188,6 +195,7 @@ impl Default for StreamSettings {
             tv_game_mode: true,
             vibration: true,
             language: Language::of_tv(),
+            buttons: "auto".into(),
             plan: Vec::new(),
         }
     }
@@ -226,6 +234,9 @@ impl StreamSettings {
         settings.tv_game_mode = stored["tvGameMode"].as_bool().unwrap_or(settings.tv_game_mode);
         settings.vibration = stored["vibration"].as_bool().unwrap_or(settings.vibration);
         settings.language = stored["language"].as_str().and_then(Language::from_code).unwrap_or(settings.language);
+        if let Some(buttons) = stored["buttons"].as_str().filter(|b| crate::ui::hints::CHOICES.iter().any(|(value, ..)| value == b)) {
+            settings.buttons = buttons.to_owned();
+        }
         for (provider, url) in stored["regions"].as_object().into_iter().flatten() {
             if let Some(url) = url.as_str() {
                 settings.regions.insert(provider.clone(), url.to_owned());
@@ -234,13 +245,12 @@ impl StreamSettings {
         settings
     }
 
-    /// The [`RESOLUTIONS`] the account's membership includes.
+    /// The [`RESOLUTIONS`] the account's membership includes and the server streams in the codec
+    /// chosen.
     pub fn resolutions(&self) -> Vec<&'static str> {
-        let included: Vec<&str> = RESOLUTIONS
-            .iter()
-            .map(|(v, _)| *v)
-            .filter(|r| plan_fps(&self.plan, r).is_some() && codec_takes(TV, &self.codec, r))
-            .collect();
+        let streams = |r: &&str| self.codec != "h264" || *r != NOT_IN_H264;
+        let included: Vec<&str> =
+            RESOLUTIONS.iter().map(|(v, _)| *v).filter(streams).filter(|r| plan_fps(&self.plan, r).is_some()).collect();
         if included.is_empty() { vec![RESOLUTIONS[0].0] } else { included }
     }
 
@@ -257,7 +267,7 @@ impl StreamSettings {
     }
 
     pub fn frame_rates(&self) -> Vec<u32> {
-        let rates = frame_rates_in(decoder_config(), &self.codec, &self.resolution);
+        let rates = frame_rates_in(decoder_config(), &self.codec, &self.resolution, gfn_sink::fast_1440p());
         let most = plan_fps(&self.plan, &self.resolution).unwrap_or(0);
         let included: Vec<u32> = rates.iter().copied().filter(|&fps| fps <= most).collect();
         if included.is_empty() { rates[..1].to_vec() } else { included }
@@ -268,7 +278,7 @@ impl StreamSettings {
         bitrates_in(decoder_config(), &self.codec)
     }
 
-    /// Lowers the resolution to the biggest the membership includes, and the frame rate and
+    /// Lowers the resolution to the biggest the membership and the codec allow, and the frame rate and
     /// bitrate to the most the decoder and the membership take, after a change of size, codec or
     /// account.
     pub fn fit_to_decoder(&mut self) {
@@ -286,7 +296,7 @@ impl StreamSettings {
         self.max_bitrate_mbps = lower(self.bitrates(), self.max_bitrate_mbps);
     }
 
-    /// The address of the region chosen for this provider, empty for automatic.
+    /// The address of the region chosen for this provider: empty for automatic.
     pub fn region(&self, provider: &str) -> &str {
         self.regions.get(provider).map_or("", String::as_str)
     }
@@ -310,6 +320,7 @@ impl StreamSettings {
             "tvGameMode": self.tv_game_mode,
             "vibration": self.vibration,
             "language": self.language.code(),
+            "buttons": self.buttons,
         })
     }
 
@@ -364,15 +375,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn no_4k_with_h264_on_the_tv() {
-        assert!(!codec_takes(true, "h264", "3840x2160"));
-        assert!(codec_takes(true, "h264", "2560x1440"));
-        assert!(codec_takes(true, "h265", "3840x2160"));
-        assert!(codec_takes(true, "av1", "3840x2160"));
-        assert!(codec_takes(false, "h264", "3840x2160"), "the simulator's decoders do 4K");
-    }
-
-    #[test]
     fn round_trips_and_ignores_values_it_does_not_offer() {
         let dir = std::env::temp_dir().join(format!("gfn-settings-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -391,6 +393,7 @@ mod tests {
             tv_game_mode: false,
             vibration: false,
             language: Language::Spanish,
+            buttons: "playstation".into(),
             plan: Vec::new(),
         };
         chosen.save(&path).unwrap();
@@ -436,17 +439,27 @@ mod tests {
     #[test]
     fn frame_rates_follow_what_the_decoder_took_on_a_um7400() {
         let config: Value = serde_json::from_str(UM7400).unwrap();
-        let rates = |codec, resolution| frame_rates_in(Some(&config), codec, resolution);
+        let rates = |codec, resolution| frame_rates_in(Some(&config), codec, resolution, false);
         // Played on the TV: 720p and 1080p up to 120 fps, 1440p and 4K up to 60.
         assert_eq!(rates("h265", "1280x720"), [30, 60, 120]);
         assert_eq!(rates("h265", "1920x1080"), [30, 60, 120]);
-        // 1440p120 fits the pixel rate; it plays through a 4K60 envelope (refused as declared).
-        assert_eq!(rates("h265", "2560x1440"), [30, 60, 120]);
+        assert_eq!(rates("h265", "2560x1440"), [30, 60]);
         assert_eq!(rates("h265", "3840x2160"), [30, 60]);
         assert_eq!(rates("h264", "3840x2160"), [30]);
         // Nothing listed, nothing ruled out.
         assert_eq!(rates("av1", "3840x2160"), FRAME_RATES);
-        assert_eq!(frame_rates_in(None, "h265", "3840x2160"), FRAME_RATES);
+        assert_eq!(frame_rates_in(None, "h265", "3840x2160", false), FRAME_RATES);
+    }
+
+    #[test]
+    fn a_4k_decoder_plays_1440p_at_120_with_h265_only() {
+        let config = json!({"videoCodecs": [
+            {"name": "H.264", "maxWidth": 4096, "maxHeight": 2176, "maxFrameRate": 60},
+            {"name": "H.265", "maxWidth": 4096, "maxHeight": 2176, "maxFrameRate": 60, "maxBitRate": 150}]});
+        let rates = |codec, resolution| frame_rates_in(Some(&config), codec, resolution, true);
+        assert_eq!(rates("h265", "2560x1440"), [30, 60, 120]);
+        assert_eq!(rates("h265", "3840x2160"), [30, 60]);
+        assert_eq!(rates("h264", "2560x1440"), [30, 60]);
     }
 
     #[test]
@@ -469,6 +482,18 @@ mod tests {
     }
 
     #[test]
+    fn h264_stops_at_1440p() {
+        let mut settings = StreamSettings { resolution: "3840x2160".into(), fps: 60, codec: "h265".into(), ..StreamSettings::default() };
+        settings.fit_to_decoder();
+        assert_eq!(settings.resolution, "3840x2160");
+        settings.codec = "h264".into();
+        settings.fit_to_decoder();
+        assert_eq!((settings.resolution.as_str(), settings.fps), ("2560x1440", 60));
+        settings.codec = "av1".into();
+        assert!(settings.resolutions().contains(&"3840x2160"));
+    }
+
+    #[test]
     fn every_bitrate_is_offered() {
         let config: Value = serde_json::from_str(UM7400).unwrap();
         assert_eq!(bitrates_in(Some(&config), "h265"), BITRATES);
@@ -479,7 +504,7 @@ mod tests {
     #[test]
     fn a_tv_that_lists_120_fps_keeps_it_at_every_size() {
         let config = json!({"videoCodecs": [{"name": "HEVC", "maxWidth": 3840, "maxHeight": 2160, "maxFrameRate": 120}]});
-        assert_eq!(frame_rates_in(Some(&config), "h265", "3840x2160"), [30, 60, 120]);
+        assert_eq!(frame_rates_in(Some(&config), "h265", "3840x2160", false), [30, 60, 120]);
     }
 
     #[test]

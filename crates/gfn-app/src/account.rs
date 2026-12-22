@@ -166,6 +166,13 @@ fn plan(answer: &Value) -> Option<Plan> {
 pub struct Region {
     pub name: String,
     pub url: String,
+    /// The time to open a connection to it from the TV, when it was measured.
+    pub ping_ms: Option<u32>,
+}
+
+/// The region with the lowest measured ping, if any was measured.
+pub fn lowest_ping(regions: &[Region]) -> Option<&Region> {
+    regions.iter().filter(|r| r.ping_ms.is_some()).min_by_key(|r| r.ping_ms)
 }
 
 /// The UI's answer to [`Progress::ChooseProvider`].
@@ -377,9 +384,33 @@ fn show_library(call: &Call<'_>, send: &dyn Fn(Progress)) {
     }
     match call("network.regions.list", json!({}), 30) {
         Ok(listed) => {
-            let regions = regions(&listed);
+            let mut regions = regions(&listed);
             println!("regions: {}", regions.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", "));
-            send(Progress::Regions(regions));
+            if let Some(local) = listed["localRegion"].as_str() {
+                println!("regions: the service calls {local} local");
+            }
+            for skipped in listed["skipped"].as_array().into_iter().flatten() {
+                let host = skipped["host"].as_str().map_or_else(String::new, |host| format!(" ({host})"));
+                println!("regions: left out {}: {}{host}", skipped["name"].as_str().unwrap_or("?"), skipped["reason"].as_str().unwrap_or("?"));
+            }
+            send(Progress::Regions(regions.clone()));
+            // How far each one is: shown beside it, and with Automatic which one is closest now.
+            // With one region too, so its ping shows.
+            if !regions.is_empty() {
+                let asked: Vec<Value> = regions.iter().map(|r| json!({"url": r.url})).collect();
+                match call("network.regions.ping", json!({"regions": asked}), 15) {
+                    Ok(measured) => {
+                        set_pings(&mut regions, &measured);
+                        // Each region's server too: the ping is to it, which may not stand where the
+                        // game PCs do.
+                        let server = |url: &str| measured["results"].as_array().into_iter().flatten().find(|m| m["url"] == url).and_then(|m| m["host"].as_str()).unwrap_or("?").to_owned();
+                        let shown = regions.iter().map(|r| format!("{} {} ({})", r.name, r.ping_ms.map_or_else(|| "-".to_owned(), |ms| format!("{ms}ms")), server(&r.url)));
+                        println!("region ping: {}", shown.collect::<Vec<_>>().join(", "));
+                        send(Progress::Regions(regions));
+                    }
+                    Err(error) => eprintln!("region ping: {error}"),
+                }
+            }
         }
         Err(error) => eprintln!("regions: {error}"),
     }
@@ -408,8 +439,18 @@ fn regions(listed: &Value) -> Vec<Region> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|region| Some(Region { name: text(&region["name"])?, url: text(&region["url"])? }))
+        .filter_map(|region| Some(Region { name: text(&region["name"])?, url: text(&region["url"])?, ping_ms: None }))
         .collect()
+}
+
+/// Puts the core's `network.regions.ping` results, matched by address, on the regions.
+fn set_pings(regions: &mut [Region], measured: &Value) {
+    for result in measured["results"].as_array().into_iter().flatten() {
+        let ping = result["pingMs"].as_u64().and_then(|ms| u32::try_from(ms).ok());
+        if let Some(region) = regions.iter_mut().find(|r| Some(r.url.as_str()) == result["url"].as_str()) {
+            region.ping_ms = ping;
+        }
+    }
 }
 
 /// The accounts saved on this TV, without `except`.
@@ -956,6 +997,23 @@ mod tests {
     }
 
     #[test]
+    fn the_lowest_ping_is_among_the_measured_regions() {
+        let mut listed = regions(&json!({"regions": [
+            {"name": "LATAM North", "url": "https://north.example/"},
+            {"name": "LATAM West", "url": "https://west.example/"},
+            {"name": "US East", "url": "https://east.example/"}
+        ]}));
+        assert_eq!(lowest_ping(&listed), None);
+        set_pings(&mut listed, &json!({"results": [
+            {"url": "https://north.example/", "pingMs": 18},
+            {"url": "https://west.example/", "pingMs": 85},
+            {"url": "https://east.example/", "pingMs": null, "error": "All TCP measurements failed"}
+        ]}));
+        assert_eq!(listed.iter().map(|r| r.ping_ms).collect::<Vec<_>>(), [Some(18), Some(85), None]);
+        assert_eq!(lowest_ping(&listed).map(|r| r.name.as_str()), Some("LATAM North"));
+    }
+
+    #[test]
     fn only_a_passing_network_failure_is_tried_again() {
         let run = |error: &str, failures: u32| {
             let (calls, told) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
@@ -982,6 +1040,6 @@ mod tests {
     #[test]
     fn regions_need_a_name_and_an_address() {
         let listed = json!({"regions": [{"name": "Bogota", "url": "https://bog.example/"}, {"name": "", "url": "https://x/"}, {"name": "y"}]});
-        assert_eq!(regions(&listed), [Region { name: "Bogota".into(), url: "https://bog.example/".into() }]);
+        assert_eq!(regions(&listed), [Region { name: "Bogota".into(), url: "https://bog.example/".into(), ping_ms: None }]);
     }
 }

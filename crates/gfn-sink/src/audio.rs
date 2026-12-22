@@ -103,6 +103,7 @@ fn run(shared: &Shared, output: &AudioOut) {
     let mut last_report = std::time::Instant::now();
     // The longest wait between packets since the last report.
     let (mut last_packet, mut max_gap) = (std::time::Instant::now(), std::time::Duration::ZERO);
+    let mut silent = false;
     loop {
         let packet = {
             let mut state = shared.lock();
@@ -117,6 +118,16 @@ fn run(shared: &Shared, output: &AudioOut) {
                 state = shared.wake.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
             }
         };
+        // Off screen the game is not heard over whatever the TV shows instead.
+        if crate::backgrounded() {
+            if !silent {
+                silent = true;
+                output.clear();
+            }
+            last_packet = std::time::Instant::now();
+            continue;
+        }
+        silent = false;
         max_gap = max_gap.max(last_packet.elapsed());
         last_packet = std::time::Instant::now();
         let MediaCodec::Opus { channels } = packet.codec else { continue };

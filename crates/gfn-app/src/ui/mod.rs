@@ -27,9 +27,12 @@ use crate::{TV, Update, Updates};
 
 mod detail;
 mod diagnostics;
+pub mod hints;
 mod library;
 mod profiles;
 mod update;
+
+use hints::{Hints, Key};
 
 use diagnostics::Diagnostics;
 use library::{Art, Library};
@@ -52,6 +55,23 @@ const CLEAR: Rgba = [0, 0, 0, 0];
 const MARGIN: f32 = 96.0;
 
 const HINT_FOR: Duration = Duration::from_secs(6);
+
+/// A held controller direction moves the menus again after this, as a remote's arrows do (the TV
+/// repeats those itself)...
+const REPEAT_AFTER: Duration = Duration::from_millis(400);
+/// ...then this often...
+const REPEAT_EVERY: Duration = Duration::from_millis(150);
+/// ...and this often once held this long, to cross a long library.
+const REPEAT_FAST: Duration = Duration::from_millis(70);
+const FAST_AFTER: Duration = Duration::from_millis(1500);
+
+/// A direction held on a controller's pad or left stick.
+#[derive(Debug, Clone, Copy)]
+struct Held {
+    nav: Nav,
+    since: Instant,
+    next: Instant,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Nav {
@@ -152,7 +172,7 @@ struct Menu {
     /// What Back does.
     back: Action,
     /// Small print under the buttons: what Back does when no button says it, and an error's code.
-    foot: (String, String),
+    foot: (Hints, String),
 }
 
 impl Menu {
@@ -163,7 +183,7 @@ impl Menu {
     /// An error in plain words, with its code in the corner.
     fn problem(title: &str, error: &str, items: Vec<(String, Action)>, back: Action) -> Self {
         eprintln!("{title}: {error}");
-        Self { foot: (String::new(), lang::problem_code(error).to_owned()), ..Self::new(title, lang::problem(error), items, back) }
+        Self { foot: (&[], lang::problem_code(error).to_owned()), ..Self::new(title, lang::problem(error), items, back) }
     }
 
     fn shown(&self) -> usize {
@@ -239,6 +259,7 @@ pub struct App {
     notice: Option<(String, Instant)>,
     /// The stream menu asked to switch the mouse mode, which the input side owns.
     mouse_toggle: bool,
+    rumble_test: bool,
     mouse_mode: bool,
     /// Where to draw the mouse mode's pointer, in canvas units.
     pointer: Option<(f32, f32)>,
@@ -261,6 +282,13 @@ pub struct App {
     playing: String,
     mouse: (f32, f32),
     stick: (i8, i8),
+    held: Option<Held>,
+    /// Each connected controller's buttons, by its id.
+    pad_glyphs: HashMap<i32, hints::Glyphs>,
+    /// Whether each connected controller's driver offers vibration.
+    pad_vibrates: HashMap<i32, bool>,
+    /// The buttons of what was used last.
+    used_glyphs: hints::Glyphs,
     clock: Instant,
     /// Developer aid: save the frame drawn at this time to this file, then exit.
     screenshot: Option<(Instant, PathBuf)>,
@@ -313,6 +341,7 @@ impl App {
             keyboard: None,
             notice: None,
             mouse_toggle: false,
+            rumble_test: false,
             mouse_mode: false,
             pointer: None,
             releases: Vec::new(),
@@ -328,6 +357,10 @@ impl App {
             playing: String::new(),
             mouse: (-1.0, -1.0),
             stick: (0, 0),
+            held: None,
+            pad_glyphs: HashMap::new(),
+            pad_vibrates: HashMap::new(),
+            used_glyphs: hints::Glyphs::Remote,
             clock: Instant::now(),
             screenshot: None,
         }
@@ -375,24 +408,24 @@ impl App {
                 self.screen = Screen::Streaming { first_frame: true, hint_until: Instant::now() };
                 self.stats_visible = true;
                 self.profile = Some(Profile {
-                    resolution: "1920x1080".into(),
-                    fps: Some(60),
+                    resolution: "2560x1440".into(),
+                    fps: Some(120),
                     codec: "H265".into(),
-                    max_bitrate_mbps: Some(20.0),
+                    max_bitrate_mbps: Some(100.0),
                     server: "eu-netherlands-north".into(),
                     gpu: "L40G".into(),
                     hdr: true,
                     ten_bit: false,
                 });
                 self.stats = Some(Stats {
-                    fps: Some(59.8),
-                    bitrate_mbps: Some(18.4),
+                    fps: Some(118.6),
+                    bitrate_mbps: Some(71.4),
                     ping_ms: Some(14.0),
                     jitter_ms: Some(1.2),
                     loss_percent: Some(0.0),
                     decode_ms: Some(0.4),
-                    display_lag_ms: Some(48),
-                    picture: Some(gfn_sink::PictureStats { shown: 59, dropped: 0, late: 1 }),
+                    display_lag_ms: Some(31),
+                    picture: Some(gfn_sink::PictureStats { shown: 119, dropped: 0, late: 1 }),
                     input_delay_ms: Some((1.4, 3.0)),
                 });
             }
@@ -422,7 +455,7 @@ impl App {
                 self.screen = Screen::Settings;
                 self.settings_tab = SettingsTab::General;
                 self.settings_on_tabs = false;
-                self.settings_focus = 1;
+                self.settings_focus = 2;
                 self.diagnostics = Some(Diagnostics::preview());
             }
             "accounts" => {
@@ -474,6 +507,15 @@ impl App {
 
     pub fn should_exit(&self) -> bool {
         self.exit
+    }
+
+    /// The app went off screen or came back: the session lets its stream go after a while away.
+    pub fn set_backgrounded(&mut self, background: bool) {
+        // Off screen the controllers' events don't come here, their releases neither.
+        self.held = None;
+        if let Some(handle) = &self.session {
+            handle.set_background(background);
+        }
     }
 
     pub fn is_streaming(&self) -> bool {
@@ -623,7 +665,7 @@ impl App {
             (tr!("Use another account", "Usar otra cuenta").to_owned(), Action::PickAccount),
         ];
         let mut menu = Menu::problem(tr!("Your library didn't load", "Tu biblioteca no cargó"), error, items, Action::Exit);
-        menu.foot.0 = tr!("Back  Exit", "Atrás  Salir").into();
+        menu.foot.0 = tr!(&[(Key::Back, "Exit")], &[(Key::Back, "Salir")]);
         self.menu = Some(menu);
         self.dirty = true;
     }
@@ -688,17 +730,18 @@ impl App {
                     self.open_stream_menu(input);
                 }
             }
-            Progress::Lost => {
+            progress @ (Progress::Lost | Progress::Paused) => {
                 self.stats = None;
                 self.menu = None;
                 self.close_keyboard();
                 self.video_reset = true;
                 input.release();
-                self.screen = Screen::Launching {
-                    title: self.playing.clone(),
-                    status: tr!("The connection was lost. Returning to your game", "Se perdió la conexión. Volviendo a tu partida").into(),
-                    queue: None,
+                let status = if matches!(progress, Progress::Paused) {
+                    tr!("Your game kept running in the cloud. Returning to it", "Tu partida siguió en la nube. Volviendo a ella")
+                } else {
+                    tr!("The connection was lost. Returning to your game", "Se perdió la conexión. Volviendo a tu partida")
                 };
+                self.screen = Screen::Launching { title: self.playing.clone(), status: status.into(), queue: None };
             }
             Progress::Ended(error) => {
                 self.bluetooth.send(Command::Streaming(false));
@@ -714,6 +757,7 @@ impl App {
                     return;
                 }
                 self.screen = Screen::Library;
+                let error = error.map(|message| self.slow_down_if_refused().unwrap_or(message));
                 self.menu = error.map(|message| {
                     Menu::problem(tr!("The session ended", "La sesión terminó"), &message, vec![("OK".into(), Action::CloseMenu)], Action::CloseMenu)
                 });
@@ -721,11 +765,41 @@ impl App {
         }
     }
 
+    /// After a stream this TV refused at more than 60 fps above Full HD: puts the setting back at 60,
+    /// for good, and gives what to tell the user.
+    fn slow_down_if_refused(&mut self) -> Option<String> {
+        if !gfn_sink::fast_1440p_refused() || self.stream_settings.fps <= 60 {
+            return None;
+        }
+        self.stream_settings.fit_to_decoder();
+        if self.stream_settings.fps > 60 {
+            return None; // another size, which this TV does play faster
+        }
+        let mut saved = self.load_settings();
+        saved.resolution = self.stream_settings.resolution.clone();
+        saved.fps = self.stream_settings.fps;
+        if let Err(error) = saved.save(&self.account_settings_path()) {
+            eprintln!("saving settings: {error}");
+        }
+        Some(
+            tr!(
+                "Your TV couldn't play 1440p at 120 fps, so Settings is now at 60 fps. Open the game again.",
+                "Tu TV no pudo reproducir 1440p a 120 fps, así que Configuración quedó en 60 fps. Abre el juego de nuevo."
+            )
+            .into(),
+        )
+    }
+
     fn open_stream_menu(&mut self, input: &mut InputCapture) {
         self.close_keyboard();
         input.release();
         self.menu = Some(self.stream_menu());
         self.dirty = true;
+    }
+
+    /// True once after the vibration test was chosen in Settings.
+    pub fn take_rumble_test(&mut self) -> bool {
+        std::mem::take(&mut self.rumble_test)
     }
 
     pub fn take_mouse_toggle(&mut self) -> bool {
@@ -768,6 +842,8 @@ impl App {
 
     /// Everything but controller hot-plug and quit, which the main loop owns.
     pub fn event(&mut self, event: InputEvent, input: &mut InputCapture, window: &Window) {
+        self.track_held(&event);
+        self.track_device(&event);
         if self.stream_has_input() && self.keyboard.is_some() {
             match event {
                 InputEvent::Text(text) => input.type_text(text.as_str()),
@@ -831,6 +907,12 @@ impl App {
             }
             return;
         }
+        if let InputEvent::ControllerButton { button: button @ (9 | 10), pressed: true, .. } = event {
+            if matches!(self.screen, Screen::Settings) && self.menu.is_none() && self.diagnostics.is_none() {
+                self.settings_section(button == 10);
+                return;
+            }
+        }
         if matches!(self.screen, Screen::Library) && self.menu.is_none() && self.notes.is_none() && self.profiles.is_none() {
             if self.keyboard.is_some() {
                 self.library_typing(event);
@@ -844,6 +926,12 @@ impl App {
             if play {
                 self.library_play();
                 return;
+            }
+            if let InputEvent::ControllerButton { button: button @ (9 | 10), pressed: true, .. } = event {
+                if self.library.detail.is_none() && self.library.page(button == 10) {
+                    self.dirty = true;
+                    return;
+                }
             }
         }
         match event {
@@ -863,6 +951,100 @@ impl App {
                 }
             }
         }
+    }
+
+    /// A controller connected, with its layout in `gfn-input`: the hints show its buttons, as it
+    /// is likely to be picked up next.
+    pub fn controller_connected(&mut self, id: i32, layout: &str, vibrates: bool) {
+        self.pad_vibrates.insert(id, vibrates);
+        self.dirty = true;
+        let glyphs = hints::Glyphs::of_layout(layout);
+        self.pad_glyphs.insert(id, glyphs);
+        self.used_glyphs = glyphs;
+    }
+
+    pub fn controller_disconnected(&mut self, id: i32) {
+        self.pad_glyphs.remove(&id);
+        self.pad_vibrates.remove(&id);
+        self.dirty = true;
+    }
+
+    /// Notes what the user has in hand, for the button hints.
+    fn track_device(&mut self, event: &InputEvent) {
+        let used = match *event {
+            InputEvent::ControllerButton { instance_id, pressed: true, .. } => self.pad_glyphs.get(&instance_id).copied().or(Some(hints::Glyphs::Xbox)),
+            InputEvent::ControllerAxis { instance_id, value, .. } if value.unsigned_abs() > STICK_THRESHOLD.unsigned_abs() => {
+                self.pad_glyphs.get(&instance_id).copied().or(Some(hints::Glyphs::Xbox))
+            }
+            InputEvent::Key { scancode, keycode, pressed: true, .. } => {
+                if [KEYCODE_RED, KEYCODE_GREEN, KEYCODE_BLUE].iter().any(|&code| is_remote_key(scancode, keycode, code)) {
+                    hints::colour_keys_seen();
+                }
+                Some(hints::Glyphs::Remote)
+            }
+            InputEvent::MouseButton { pressed: true, .. } => Some(hints::Glyphs::Remote),
+            _ => None,
+        };
+        if let Some(used) = used {
+            self.used_glyphs = used;
+        }
+    }
+
+    /// Puts the hints on the buttons chosen in Settings, or of what was used last.
+    fn show_glyphs(&mut self) {
+        let glyphs = hints::Glyphs::chosen(&self.stream_settings.buttons, self.used_glyphs);
+        if glyphs != hints::current() {
+            hints::set(glyphs);
+            self.dirty = true;
+        }
+    }
+
+    /// Which direction a controller holds, whatever screen its events go to.
+    fn track_held(&mut self, event: &InputEvent) {
+        let now = Instant::now();
+        let start = |nav| Some(Held { nav, since: now, next: now + REPEAT_AFTER });
+        match *event {
+            InputEvent::ControllerButton { button: button @ 11..=14, pressed, .. } => {
+                let nav = [Nav::Up, Nav::Down, Nav::Left, Nav::Right][usize::from(button - 11)];
+                if pressed {
+                    self.held = start(nav);
+                } else if self.held.is_some_and(|held| held.nav == nav) {
+                    self.held = None;
+                }
+            }
+            InputEvent::ControllerAxis { axis: axis @ (0 | 1), value, .. } => {
+                let navs = if axis == 0 { [Nav::Left, Nav::Right] } else { [Nav::Up, Nav::Down] };
+                let nav = if value > STICK_THRESHOLD {
+                    Some(navs[1])
+                } else if value < -STICK_THRESHOLD {
+                    Some(navs[0])
+                } else {
+                    None
+                };
+                match nav {
+                    Some(nav) if self.held.map(|held| held.nav) != Some(nav) => self.held = start(nav),
+                    None if self.held.is_some_and(|held| navs.contains(&held.nav)) => self.held = None,
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Moves again while a controller direction is held; called on every pass of the main loop.
+    pub fn repeat_held(&mut self) {
+        let Some(held) = self.held else { return };
+        if self.stream_has_input() || self.keyboard.is_some() {
+            self.held = None;
+            return;
+        }
+        let now = Instant::now();
+        if now < held.next {
+            return;
+        }
+        let every = if now - held.since >= FAST_AFTER { REPEAT_FAST } else { REPEAT_EVERY };
+        self.held = Some(Held { next: now + every, ..held });
+        self.nav(held.nav);
     }
 
     fn nav_of(&mut self, event: InputEvent) -> Option<Nav> {
@@ -1059,7 +1241,7 @@ impl App {
             catalog_app_id: game.app_id.clone(),
             title: game.title.clone(),
             scope: self.scope.clone(),
-            region: self.provider_id().map(|idp| (idp.clone(), self.stream_settings.region(&idp).to_owned())),
+            region: self.provider_id().map(|idp| (idp.clone(), launch_region(self.stream_settings.region(&idp), &self.regions))),
             settings,
         };
         println!("launching {} ({} variant {})", game.title, variant.store, variant.id);
@@ -1160,7 +1342,9 @@ impl App {
             if let Some(index) = (0..self.settings_rows().len()).find(|&i| settings_row_rect(i).contains(x, y)) {
                 self.settings_focus = index;
                 self.settings_on_tabs = false;
-                let (left, right) = settings_arrow_rects(index);
+                let row = self.settings_rows()[index];
+                let width = self.painter.text_width(&self.setting_value(row), 32.0, true);
+                let (left, right) = settings_arrow_rects(settings_row_rect(index), width);
                 self.settings_nav(if left.contains(x, y) {
                     Nav::Left
                 } else if right.contains(x, y) {
@@ -1210,6 +1394,7 @@ impl App {
         }
         self.dirty = false;
         self.last_render = Instant::now();
+        self.show_glyphs();
         self.painter.begin(window);
         match self.screen {
             Screen::Streaming { .. } if video => window.draw_video(),
@@ -1293,7 +1478,7 @@ impl App {
                     }
                     None => p.text(window, &status, CANVAS_W / 2.0, 610.0, 34.0, DIM, false, Align::Center),
                 }
-                footer(p, window, tr!("Back  Cancel", "Atrás  Cancelar"));
+                footer(p, window, tr!(&[(Key::Back, "Cancel")], &[(Key::Back, "Cancelar")]));
             }
             Screen::Streaming { first_frame, hint_until } => {
                 let (first_frame, hint) = (*first_frame, Instant::now() < *hint_until);
@@ -1312,7 +1497,7 @@ impl App {
                     Some(tr!("Click the picture to play  ·  Esc for the menu", "Haz clic en la imagen para jugar  ·  Esc para el menú"))
                 } else if hint && self.menu.is_none() {
                     Some(if TV {
-                        tr!("Back or PS/Xbox button: menu  ·  Red: statistics  ·  Green: keyboard", "Atrás o botón PS/Xbox: menú  ·  Rojo: estadísticas  ·  Verde: teclado")
+                        stream_hint()
                     } else {
                         tr!("Ctrl+Alt gives you the mouse back  ·  F3 for statistics", "Ctrl+Alt libera el ratón  ·  F3 para estadísticas")
                     })
@@ -1398,7 +1583,7 @@ impl App {
         let (hint, code) = &menu.foot;
         let y = layout.y + layout.h - 56.0;
         p.text(window, &p.fit(code, 20.0, false, (layout.w - 96.0) * 0.6), layout.x + 48.0, y + 3.0, 20.0, FAINT, false, Align::Left);
-        p.text(window, hint, layout.x + layout.w - 48.0, y, 24.0, DIM, false, Align::Right);
+        hints::draw(p, window, *hint, layout.x + layout.w - 48.0, y, 24.0, DIM);
     }
 }
 
@@ -1571,7 +1756,7 @@ impl App {
         let snapshot = self.controllers.clone();
         let p = &mut self.painter;
         p.text(window, tr!("Controllers", "Controles"), MARGIN, 64.0, 48.0, TEXT, true, Align::Left);
-        footer(p, window, tr!("OK  Select     Back  Done", "OK  Elegir     Atrás  Listo"));
+        footer(p, window, tr!(&[(Key::Ok, "Select"), (Key::Back, "Exit")], &[(Key::Ok, "Elegir"), (Key::Back, "Salir")]));
 
         let mut y = LIST_TOP;
         p.text(window, tr!("Pair a controller", "Emparejar un control"), MARGIN, y, 36.0, TEXT, true, Align::Left);
@@ -1657,13 +1842,15 @@ enum SettingRow {
     Launcher,
     TvGameMode,
     Vibration,
+    VibrationTest,
+    Buttons,
     Diagnostics,
 }
 
 impl SettingRow {
     /// Opens a window rather than changing a value.
     fn opens(self) -> bool {
-        matches!(self, Self::Diagnostics)
+        matches!(self, Self::Diagnostics | Self::VibrationTest)
     }
 
     fn label(self) -> &'static str {
@@ -1681,6 +1868,8 @@ impl SettingRow {
             Self::Launcher => tr!("Steam opens in", "Steam se abre en"),
             Self::TvGameMode => tr!("TV Game mode while playing", "Modo Juego de la TV al jugar"),
             Self::Vibration => tr!("Controller vibration", "Vibración del mando"),
+            Self::VibrationTest => tr!("Try the vibration", "Probar la vibración"),
+            Self::Buttons => tr!("Buttons shown", "Botones en pantalla"),
         }
     }
 
@@ -1688,16 +1877,18 @@ impl SettingRow {
         match self {
             Self::Diagnostics => tr!("Makes a report of the app's last runs, your TV and your settings, to send to the developer if something goes wrong. Your phone downloads it with a QR code.", "Crea un informe de las últimas ejecuciones de la app, tu TV y tus ajustes, para enviarlo al desarrollador si algo falla. Tu celular lo descarga con un código QR."),
             Self::Language => tr!("Language of the app and your games.", "Idioma de la app y de tus juegos."),
-            Self::Resolution => tr!("The picture size the server streams. 1440p and 4K need a membership that includes them; otherwise the server picks the closest size it allows.", "El tamaño de imagen que envía el servidor. 1440p y 4K requieren una membresía que los incluya; si no, el servidor usa el más cercano que permita."),
+            Self::Resolution => tr!("The picture size the server streams. 1440p and 4K need a membership that includes them; otherwise the server picks the closest size it allows. 4K also needs H.265 or AV1.", "El tamaño de imagen que envía el servidor. 1440p y 4K requieren una membresía que los incluya; si no, el servidor usa el más cercano que permita. 4K necesita además H.265 o AV1."),
             Self::FrameRate => tr!("Frames per second. 120 fps shows the picture sooner, even on a 60 Hz TV. Only what your TV can play at this resolution is offered; the membership and the game can lower it.", "La fluidez de la imagen. 120 fps muestra la imagen antes, incluso en una TV de 60 Hz. Solo se ofrece lo que tu TV puede reproducir en esta resolución; la membresía y el juego pueden bajarlo."),
             Self::Bitrate => tr!("The most data the stream may use. Higher is sharper but needs a steadier network: above 50 Mbps needs strong 5 GHz Wi-Fi or a cable, and on weak Wi-Fi 20 Mbps or less avoids stutter.", "El máximo de datos que puede usar la transmisión. Más alto se ve más nítido, pero necesita una red más estable: por encima de 50 Mbps hace falta Wi-Fi de 5 GHz fuerte o un cable, y con Wi-Fi débil 20 Mbps o menos evita tirones."),
             Self::Codec => tr!("H.265 responds fastest on LG TVs and is the only one with HDR. With H.264 or AV1 the TV shows each picture later, about 120 ms instead of 50; AV1 is sharper at the same bitrate, which helps on a slow connection. 4K needs H.265 or AV1. If a stream does not start, choose another.", "H.265 responde más rápido en las TV LG y es el único con HDR. Con H.264 o AV1 la TV muestra cada imagen más tarde, unos 120 ms en lugar de 50; AV1 se ve más nítido con el mismo bitrate, lo que ayuda con una conexión lenta. 4K necesita H.265 o AV1. Si un juego no inicia, prueba con otro."),
             Self::Hdr => tr!("Streams HDR10 when the game and your membership support it. 10-bit colour smooths skies and dark scenes in games without HDR, but some TVs show a broken picture with it. Both need H.265.", "Transmite en HDR10 cuando el juego y tu membresía lo admiten. El color de 10 bits suaviza cielos y escenas oscuras en juegos sin HDR, pero algunas TV muestran mal la imagen. Ambos necesitan H.265."),
             // Per choice: see player_help.
             Self::Player => "",
-            Self::Region => tr!("The data centre to play from, kept for each provider. Automatic lets the service choose; a nearer one responds faster.", "El centro de datos desde donde juegas, guardado por proveedor. En Automático elige el servicio; uno más cercano responde más rápido."),
+            Self::Region => tr!("The data centre to play from, kept for each provider. Automatic lets the service choose. Each region shows its ping from this TV.", "El centro de datos desde donde juegas, guardado por proveedor. En Automática elige el servicio. Cada región muestra su ping desde esta TV."),
             Self::Launcher => tr!("Big Picture can be used with a controller. Desktop is the normal Steam window, for a mouse and keyboard.", "Big Picture se maneja con un control. Escritorio es la ventana normal de Steam, para ratón y teclado."),
-            Self::Vibration => tr!("Lets games vibrate your controller. Works with controllers plugged in by USB cable.", "Deja que los juegos hagan vibrar tu mando. Funciona con mandos conectados por cable USB."),
+            Self::Vibration => tr!("Lets games vibrate your controller. Works with Xbox-type controllers on a USB cable and, on webOS 26, PlayStation-type ones over Bluetooth.", "Deja que los juegos hagan vibrar tu mando. Funciona con mandos tipo Xbox por cable USB y, en webOS 26, con los tipo PlayStation por Bluetooth."),
+            Self::VibrationTest => tr!("Both motors of each connected controller run for half a second.", "Los dos motores de cada mando conectado vibran medio segundo."),
+            Self::Buttons => tr!("Which buttons the hints at the bottom of the screen show. Automatic follows the controller or remote you used last; choose one if your controller presents itself as another kind.", "Qué botones muestran las ayudas al pie de la pantalla. Automático sigue al mando o control que usaste por última vez; elige uno si tu mando se presenta como de otro tipo."),
             Self::TvGameMode => tr!("Less delay: the TV skips its picture processing while you play, in SDR and HDR. Your picture modes come back when the game ends.", "Menos retardo: la TV se salta su procesado de imagen mientras juegas, en SDR y en HDR. Tus modos de imagen vuelven al terminar el juego."),
         }
     }
@@ -1758,8 +1949,8 @@ impl SettingsTab {
     fn rows(self) -> &'static [SettingRow] {
         match self {
             Self::Picture => &[SettingRow::Resolution, SettingRow::FrameRate, SettingRow::Bitrate, SettingRow::Codec, SettingRow::Hdr, SettingRow::Player],
-            Self::Play => &[SettingRow::Region, SettingRow::Launcher, SettingRow::TvGameMode, SettingRow::Vibration],
-            Self::General => &[SettingRow::Language, SettingRow::Diagnostics],
+            Self::Play => &[SettingRow::Region, SettingRow::Launcher, SettingRow::TvGameMode, SettingRow::Vibration, SettingRow::VibrationTest],
+            Self::General => &[SettingRow::Language, SettingRow::Buttons, SettingRow::Diagnostics],
             Self::Account => &[],
         }
     }
@@ -1775,6 +1966,8 @@ const SETTINGS_ROW_H: f32 = 74.0;
 const SETTINGS_W: f32 = CANVAS_W - 2.0 * MARGIN;
 /// From the centre of a value to its arrows; region names need the room.
 const SETTINGS_ARROW: f32 = 230.0;
+/// The room a row's label keeps on its left, which a long value never reaches.
+const SETTINGS_LABEL_W: f32 = 560.0;
 
 fn settings_tab_rect(index: usize) -> Rect {
     let all = SettingsTab::ALL.len() as f32;
@@ -1787,16 +1980,43 @@ fn settings_row_rect(slot: usize) -> Rect {
     Rect::new(MARGIN, SETTINGS_TOP + slot as f32 * SETTINGS_STEP, SETTINGS_W, SETTINGS_ROW_H)
 }
 
-fn settings_value_x(row: Rect) -> f32 {
-    row.x + row.w - 330.0
+/// Why the vibration test would do nothing, when no connected controller offers vibration.
+fn vibration_note(vibrates: impl Iterator<Item = bool>) -> Option<&'static str> {
+    let (mut connected, mut able) = (0, 0);
+    for vibrates in vibrates {
+        connected += 1;
+        able += usize::from(vibrates);
+    }
+    match (connected, able) {
+        (_, 1..) => None,
+        (0, _) => Some(tr!("No controller is connected.", "No hay ningún mando conectado.")),
+        _ => Some(tr!("This TV can't make the connected controller vibrate.", "Esta TV no puede hacer vibrar el mando conectado.")),
+    }
+}
+
+/// Where a row's value is centred and how far its ‹ and › stand from that centre, for a value this
+/// wide. A short value sits where every row has it; a long one (a region with its ping) pushes the
+/// arrows apart and moves left, keeping › where it always is, so it is never cut short. It stops
+/// short of the row's label.
+fn settings_value_span(row: Rect, value_width: f32) -> (f32, f32) {
+    let right_arrow = row.x + row.w - 100.0;
+    let widest = (row.w - 100.0 - SETTINGS_LABEL_W) / 2.0;
+    let half = (value_width / 2.0 + 50.0).clamp(SETTINGS_ARROW, widest);
+    (right_arrow - half, half)
 }
 
 /// Click targets for the ‹ and › drawn either side of the value, wider than the glyphs.
-fn settings_arrow_rects(slot: usize) -> (Rect, Rect) {
-    let row = settings_row_rect(slot);
-    let value_x = settings_value_x(row);
+fn settings_arrow_rects(row: Rect, value_width: f32) -> (Rect, Rect) {
+    let (value_x, half) = settings_value_span(row, value_width);
     let target = |centre: f32| Rect::new(centre - 50.0, row.y, 100.0, row.h);
-    (target(value_x - SETTINGS_ARROW), target(value_x + SETTINGS_ARROW))
+    (target(value_x - half), target(value_x + half))
+}
+
+/// The region a game starts in: a saved region the service no longer lists becomes Automatic
+/// (empty), since it may no longer take this account. With no list (it failed to arrive) the saved
+/// one is kept.
+fn launch_region(saved: &str, regions: &[Region]) -> String {
+    if regions.is_empty() || regions.iter().any(|r| r.url == saved) { saved.to_owned() } else { String::new() }
 }
 
 /// A membership for previews and screenshots.
@@ -1841,10 +2061,23 @@ impl App {
         let own = self.account_settings_path();
         let mut settings = StreamSettings::load(if own.exists() { &own } else { &self.settings_path });
         settings.language = self.stream_settings.language;
+        settings.buttons = self.stream_settings.buttons.clone();
         settings
     }
 
     /// My account: what the membership is, its time and what it includes, as label and value.
+    /// With Automatic chosen, which region has the lowest ping now, so the user knows where that
+    /// leaves them. The service makes the choice; this is the region the TV reaches fastest.
+    fn lowest_ping_note(&self) -> Option<String> {
+        let provider = self.provider_id()?;
+        if !self.stream_settings.region(&provider).is_empty() {
+            return None;
+        }
+        let region = account::lowest_ping(&self.regions)?;
+        let ms = region.ping_ms?;
+        Some(trf!("Lowest ping now: {} · {} ms.", "Menor ping ahora: {} · {} ms.", region.name, ms))
+    }
+
     fn account_lines(&self) -> Vec<(&'static str, String)> {
         let mut lines = Vec::new();
         if !self.user.is_empty() {
@@ -1888,7 +2121,12 @@ impl App {
         let s = &self.stream_settings;
         match row {
             SettingRow::Diagnostics => tr!("Create a report", "Crear un informe").to_owned(),
+            SettingRow::VibrationTest => tr!("Vibrate now", "Vibrar ahora").to_owned(),
             SettingRow::Language => s.language.name().to_owned(),
+            SettingRow::Buttons => {
+                let (_, english, spanish) = hints::CHOICES.iter().find(|(value, ..)| *value == s.buttons).unwrap_or(&hints::CHOICES[0]);
+                tr!(*english, *spanish).to_owned()
+            }
             SettingRow::Resolution => settings::RESOLUTIONS
                 .iter()
                 .find(|(value, _)| *value == s.resolution)
@@ -1909,7 +2147,8 @@ impl App {
             SettingRow::Player => player_label(&s.player).to_owned(),
             SettingRow::Region => {
                 let chosen = self.provider_id().map(|idp| s.region(&idp).to_owned()).unwrap_or_default();
-                self.regions.iter().find(|r| r.url == chosen).map_or_else(|| tr!("Automatic", "Automática").to_owned(), |r| r.name.clone())
+                let ping = |r: &Region| r.ping_ms.map_or_else(String::new, |ms| format!(" · {ms} ms"));
+                self.regions.iter().find(|r| r.url == chosen).map_or_else(|| tr!("Automatic", "Automática").to_owned(), |r| format!("{}{}", r.name, ping(r)))
             }
             SettingRow::Launcher => if s.big_picture { "Big Picture" } else { tr!("Desktop", "Escritorio") }.to_owned(),
             SettingRow::TvGameMode => (if s.tv_game_mode { tr!("On", "Activado") } else { tr!("Off", "Desactivado") }).to_owned(),
@@ -1927,7 +2166,7 @@ impl App {
         let before = self.stream_settings.clone();
         let s = &mut self.stream_settings;
         match row {
-            SettingRow::Diagnostics => return,
+            SettingRow::Diagnostics | SettingRow::VibrationTest => return,
             SettingRow::Language => {
                 s.language = next(&Language::ALL, s.language, forward, wrap);
                 lang::set(s.language);
@@ -1963,6 +2202,10 @@ impl App {
             SettingRow::Launcher => s.big_picture = !s.big_picture,
             SettingRow::TvGameMode => s.tv_game_mode = next(&[false, true], s.tv_game_mode, forward, wrap),
             SettingRow::Vibration => s.vibration = next(&[false, true], s.vibration, forward, wrap),
+            SettingRow::Buttons => {
+                let values: Vec<&str> = hints::CHOICES.iter().map(|(value, ..)| *value).collect();
+                s.buttons = next(&values, s.buttons.as_str(), forward, wrap).to_owned();
+            }
         }
         self.stream_settings.fit_to_decoder();
         // At either end of its choices nothing changed, and nothing is saved.
@@ -1980,10 +2223,11 @@ impl App {
         if let Err(error) = saved.save(&self.account_settings_path()) {
             eprintln!("saving settings: {error}");
         }
-        // The language is the TV's, for every account and before signing in.
-        if row == SettingRow::Language {
+        // The language and the buttons are the TV's, for every account and before signing in.
+        if matches!(row, SettingRow::Language | SettingRow::Buttons) {
             let mut shared = StreamSettings::load(&self.settings_path);
             shared.language = self.stream_settings.language;
+            shared.buttons = self.stream_settings.buttons.clone();
             if let Err(error) = shared.save(&self.settings_path) {
                 eprintln!("saving settings: {error}");
             }
@@ -1993,6 +2237,17 @@ impl App {
     /// The rows of the section shown.
     fn settings_rows(&self) -> &'static [SettingRow] {
         self.settings_tab.rows()
+    }
+
+    /// LB or RB in Settings: the next or the previous section, from its tabs or any row.
+    fn settings_section(&mut self, forward: bool) {
+        let tab = settings::step(&SettingsTab::ALL, self.settings_tab, forward);
+        if tab != self.settings_tab {
+            self.settings_tab = tab;
+            self.settings_focus = 0;
+            self.settings_on_tabs |= tab.rows().is_empty();
+            self.dirty = true;
+        }
     }
 
     fn settings_nav(&mut self, nav: Nav) {
@@ -2027,6 +2282,10 @@ impl App {
         };
         match (row, nav) {
             (SettingRow::Diagnostics, Nav::Select | Nav::Right) => return self.open_diagnostics(),
+            (SettingRow::VibrationTest, Nav::Select) => {
+                self.rumble_test = true;
+                return;
+            }
             (row, Nav::Left | Nav::Right) if row.opens() => return,
             _ => {}
         }
@@ -2053,15 +2312,23 @@ impl App {
         // Kept out of the launch scope, which the core matches by exact equality.
         let provider = self.provider.clone();
         let player = self.stream_settings.player.clone();
+        let lowest_ping_note = self.lowest_ping_note();
+        let vibration_note = vibration_note(self.pad_vibrates.values().copied());
         let p = &mut self.painter;
         p.text(window, tr!("Settings", "Configuración"), MARGIN, 64.0, 48.0, TEXT, true, Align::Left);
         if !provider.is_empty() {
             p.text(window, &trf!("Signed in through {provider}", "Sesión iniciada con {provider}"), CANVAS_W - MARGIN, 72.0, 28.0, DIM, false, Align::Right);
         }
-        let hint = if on_tabs {
-            tr!("Left/Right  Section     Down  Choose     Back  Done", "Izq./Der.  Sección     Abajo  Elegir     Atrás  Listo")
+        let hint: Hints = if on_tabs {
+            tr!(
+                &[(Key::LeftRight, "Section"), (Key::Down, "Choose"), (Key::Back, "Exit")],
+                &[(Key::LeftRight, "Sección"), (Key::Down, "Elegir"), (Key::Back, "Salir")]
+            )
         } else {
-            tr!("Left/Right  Change     Up  Sections     Back  Done", "Izq./Der.  Cambiar     Arriba  Secciones     Atrás  Listo")
+            tr!(
+                &[(Key::LeftRight, "Change"), (Key::Pages, "Section"), (Key::Up, "Sections"), (Key::Back, "Exit")],
+                &[(Key::LeftRight, "Cambiar"), (Key::Pages, "Sección"), (Key::Up, "Secciones"), (Key::Back, "Salir")]
+            )
         };
         footer(p, window, hint);
 
@@ -2091,12 +2358,12 @@ impl App {
             }
             p.round_rect(window, rect, 16.0, if focused { BUTTON } else { PANEL });
             p.text(window, row.label(), rect.x + 40.0, rect.y + 19.0, 32.0, TEXT, true, Align::Left);
-            let value_x = settings_value_x(rect);
+            let (value_x, half) = settings_value_span(rect, p.text_width(value, 32.0, true));
             if focused && !row.opens() {
-                p.text(window, "‹", value_x - SETTINGS_ARROW, rect.y + 14.0, 36.0, ACCENT, true, Align::Center);
-                p.text(window, "›", value_x + SETTINGS_ARROW, rect.y + 14.0, 36.0, ACCENT, true, Align::Center);
+                p.text(window, "‹", value_x - half, rect.y + 14.0, 36.0, ACCENT, true, Align::Center);
+                p.text(window, "›", value_x + half, rect.y + 14.0, 36.0, ACCENT, true, Align::Center);
             }
-            let value = p.fit(value, 32.0, true, 2.0 * SETTINGS_ARROW - 60.0);
+            let value = p.fit(value, 32.0, true, 2.0 * half - 60.0);
             let shown = if row.opens() && focused { format!("{value}  ›") } else { value };
             p.text(window, &shown, value_x, rect.y + 19.0, 32.0, if focused { TEXT } else { DIM }, true, Align::Center);
             below = rect.y + rect.h;
@@ -2113,13 +2380,20 @@ impl App {
 
         let help_y = below + 36.0;
         if tab == SettingsTab::Account {
-            p.paragraph(window, tr!("Settings only offer the picture sizes and frame rates your membership includes.", "Ajustes solo ofrece los tamaños de imagen y cuadros por segundo que incluye tu membresía."), Rect::new(MARGIN, help_y, SETTINGS_W, 120.0), 28.0, DIM, Align::Left);
+            p.paragraph(window, tr!("Settings only offer the picture sizes and frame rates your membership includes.", "Configuración solo ofrece los tamaños de imagen y cuadros por segundo que incluye tu membresía."), Rect::new(MARGIN, help_y, SETTINGS_W, 120.0), 28.0, DIM, Align::Left);
         } else if !on_tabs {
             let row = rows[focus];
             let help = if row == SettingRow::Player { player_help(&player) } else { row.help() };
             let used = p.paragraph(window, help, Rect::new(MARGIN, help_y, SETTINGS_W, 160.0), 28.0, DIM, Align::Left);
+            if row == SettingRow::VibrationTest && let Some(note) = vibration_note {
+                p.text(window, note, MARGIN, help_y + used + 24.0, 28.0, WARN, false, Align::Left);
+            }
             if !row.opens() && row != SettingRow::Language {
-                p.text(window, tr!("Changes apply to the next game you start.", "Los cambios se aplican al próximo juego que inicies."), MARGIN, help_y + used + 24.0, 28.0, TEXT, false, Align::Left);
+                let mut note = tr!("Changes apply to the next game you start.", "Los cambios se aplican al próximo juego que inicies.").to_owned();
+                if row == SettingRow::Region && let Some(lowest) = &lowest_ping_note {
+                    note = format!("{lowest} {note}");
+                }
+                p.text(window, &note, MARGIN, help_y + used + 24.0, 28.0, TEXT, false, Align::Left);
             }
         }
         let version = update::version_text();
@@ -2287,8 +2561,21 @@ fn brand(p: &mut Painter, window: &mut Window) {
     p.text(window, "GeForce NOW", MARGIN, 64.0, 48.0, TEXT, true, Align::Left);
 }
 
-fn footer(p: &mut Painter, window: &mut Window, text: &str) {
-    p.text(window, text, CANVAS_W - MARGIN, 1020.0, 26.0, DIM, false, Align::Right);
+/// How to reach the menu during a stream, for the device in hand. Statistics and the keyboard are
+/// in the menu; a remote with colour keys has them on Red and Green too.
+fn stream_hint() -> &'static str {
+    match hints::current() {
+        hints::Glyphs::Xbox => tr!("Xbox button: menu, with statistics and the keyboard", "Botón Xbox: menú, con estadísticas y teclado"),
+        hints::Glyphs::PlayStation => tr!("PS button: menu, with statistics and the keyboard", "Botón PS: menú, con estadísticas y teclado"),
+        hints::Glyphs::Remote if hints::colour_keys() => {
+            tr!("Back: menu  ·  Red: statistics  ·  Green: keyboard", "Atrás: menú  ·  Rojo: estadísticas  ·  Verde: teclado")
+        }
+        hints::Glyphs::Remote => tr!("Back: menu, with statistics and the keyboard", "Atrás: menú, con estadísticas y teclado"),
+    }
+}
+
+fn footer(p: &mut Painter, window: &mut Window, hints: Hints) {
+    hints::draw(p, window, hints, CANVAS_W - MARGIN, 1020.0, 26.0, DIM);
 }
 
 /// Eight dots chasing round a circle.
@@ -2305,6 +2592,44 @@ fn spinner(p: &mut Painter, window: &mut Window, cx: f32, cy: f32, t: f32) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_vibration_test_says_when_nothing_can_vibrate() {
+        assert!(vibration_note([].into_iter()).is_some());
+        assert!(vibration_note([false].into_iter()).is_some());
+        assert_ne!(vibration_note([].into_iter()), vibration_note([false].into_iter()));
+        assert_eq!(vibration_note([false, true].into_iter()), None);
+    }
+
+    #[test]
+    fn a_long_value_pushes_the_arrows_apart_instead_of_being_cut() {
+        let row = Rect::new(80.0, 300.0, 1760.0, 74.0);
+        let right = row.x + row.w;
+        // Short values keep the place every row has.
+        assert_eq!(settings_value_span(row, 200.0), (right - 330.0, SETTINGS_ARROW));
+        // A long one: › stays put, the centre moves left, the room grows with it.
+        let (centre, half) = settings_value_span(row, 600.0);
+        assert_eq!(centre + half, right - 100.0);
+        assert_eq!(half, 350.0);
+        assert!(2.0 * half - 60.0 >= 600.0);
+        // Never into the label's room.
+        let (centre, half) = settings_value_span(row, 5000.0);
+        assert!(centre - half >= row.x + SETTINGS_LABEL_W);
+    }
+
+    #[test]
+    fn a_game_starts_in_a_listed_region_or_with_automatic() {
+        let region = |name: &str, url: &str, ping: Option<u32>| Region { name: name.into(), url: url.into(), ping_ms: ping };
+        let listed = [region("North", "https://north/", Some(18)), region("West", "https://west/", Some(85))];
+        assert_eq!(launch_region("https://west/", &listed), "https://west/");
+        assert_eq!(launch_region("", &listed), "");
+        // No longer listed: the service chooses.
+        assert_eq!(launch_region("https://gone/", &listed), "");
+        // Anything else saved that is no listed address: the service chooses.
+        assert_eq!(launch_region("nearest", &listed), "");
+        // The list did not arrive: the saved region stands.
+        assert_eq!(launch_region("https://west/", &[]), "https://west/");
+    }
     use super::*;
 
     #[test]
