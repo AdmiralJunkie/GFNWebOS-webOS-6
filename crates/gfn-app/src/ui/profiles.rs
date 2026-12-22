@@ -222,7 +222,10 @@ impl App {
         p.round_rect(window, sign_out, 32.0, if focused { ACCENT } else { BUTTON });
         let label = tr!("Sign out of the account in use", "Cerrar sesión en la cuenta en uso");
         p.text(window, label, sign_out.x + sign_out.w / 2.0, sign_out.y + 16.0, 28.0, if focused { ON_ACCENT } else { TEXT }, true, Align::Center);
-        let hint = tr!("Left/Right  Move     OK  Choose     Back  Close", "Izquierda/Derecha  Mover     OK  Elegir     Atrás  Cerrar");
+        let hint: Hints = tr!(
+            &[(Key::LeftRight, "Move"), (Key::Ok, "Choose"), (Key::Back, "Close")],
+            &[(Key::LeftRight, "Mover"), (Key::Ok, "Elegir"), (Key::Back, "Cerrar")]
+        );
         super::footer(p, window, hint);
     }
 }

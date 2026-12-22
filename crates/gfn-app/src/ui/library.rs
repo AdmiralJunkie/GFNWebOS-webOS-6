@@ -288,21 +288,34 @@ impl Library {
         Outcome::Nothing
     }
 
-    fn hint(&self, typing: bool) -> &'static str {
+    fn hint(&self, typing: bool) -> Hints {
         if typing {
-            return if TV { tr!("Type to search     Back  Done", "Escribe para buscar     Atrás  Listo") } else { tr!("Type to search     Enter  Done", "Escribe para buscar     Enter  Listo") };
+            return if TV {
+                tr!(&[(Key::None, "Type to search"), (Key::Back, "Done")], &[(Key::None, "Escribe para buscar"), (Key::Back, "Listo")])
+            } else {
+                tr!(&[(Key::None, "Type to search"), (Key::Ok, "Done")], &[(Key::None, "Escribe para buscar"), (Key::Ok, "Listo")])
+            };
         }
         if self.genre_menu.is_some() {
-            return tr!("Up/Down  Move     OK  Apply     Back  Close", "Arriba/Abajo  Mover     OK  Aplicar     Atrás  Cerrar");
+            return tr!(
+                &[(Key::UpDown, "Move"), (Key::Ok, "Apply"), (Key::Back, "Close")],
+                &[(Key::UpDown, "Mover"), (Key::Ok, "Aplicar"), (Key::Back, "Cerrar")]
+            );
         }
         match self.focus {
-            Focus::Grid => tr!("OK  Details     Green  Play     Back  Exit", "OK  Detalles     Verde  Jugar     Atrás  Salir"),
-            Focus::Header(_) => tr!("OK  Open     Back  Exit", "OK  Abrir     Atrás  Salir"),
+            Focus::Grid => tr!(
+                &[(Key::Ok, "Details"), (Key::Play, "Play"), (Key::Pages, "Page"), (Key::Back, "Exit")],
+                &[(Key::Ok, "Detalles"), (Key::Play, "Jugar"), (Key::Pages, "Página"), (Key::Back, "Salir")]
+            ),
+            Focus::Header(_) => tr!(&[(Key::Ok, "Open"), (Key::Back, "Exit")], &[(Key::Ok, "Abrir"), (Key::Back, "Salir")]),
             Focus::Toolbar(index) => match TOOLS[index] {
-                Tool::Search if self.query.is_empty() => tr!("OK  Search     Back  Exit", "OK  Buscar     Atrás  Salir"),
-                Tool::Search => tr!("OK  Edit the search     Back  Clear it", "OK  Editar la búsqueda     Atrás  Borrarla"),
-                Tool::Genre => tr!("OK  Choose a genre     Back  Exit", "OK  Elegir un género     Atrás  Salir"),
-                Tool::Sort => tr!("OK  Change the order     Back  Exit", "OK  Cambiar el orden     Atrás  Salir"),
+                Tool::Search if self.query.is_empty() => tr!(&[(Key::Ok, "Search"), (Key::Back, "Exit")], &[(Key::Ok, "Buscar"), (Key::Back, "Salir")]),
+                Tool::Search => tr!(
+                    &[(Key::Ok, "Edit the search"), (Key::Back, "Clear it")],
+                    &[(Key::Ok, "Editar la búsqueda"), (Key::Back, "Borrarla")]
+                ),
+                Tool::Genre => tr!(&[(Key::Ok, "Choose a genre"), (Key::Back, "Exit")], &[(Key::Ok, "Elegir un género"), (Key::Back, "Salir")]),
+                Tool::Sort => tr!(&[(Key::Ok, "Change the order"), (Key::Back, "Exit")], &[(Key::Ok, "Cambiar el orden"), (Key::Back, "Salir")]),
             },
         }
     }

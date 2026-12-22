@@ -120,15 +120,24 @@ impl Detail {
         }
     }
 
-    fn hint(&self) -> &'static str {
+    fn hint(&self) -> Hints {
         if self.viewer.is_some() {
-            return tr!("Left/Right  Browse     Back  Close", "Izq./Der.  Ver más     Atrás  Cerrar");
+            return tr!(&[(Key::LeftRight, "Browse"), (Key::Back, "Close")], &[(Key::LeftRight, "Ver más"), (Key::Back, "Cerrar")]);
         }
         match self.focus {
-            Focus::Store => tr!("Left/Right  Change the store     Back  Library", "Izq./Der.  Cambiar de tienda     Atrás  Biblioteca"),
-            Focus::Play => tr!("OK  Play     Back  Library", "OK  Jugar     Atrás  Biblioteca"),
-            Focus::Screenshots => tr!("OK  Screenshots     Green  Play     Back  Library", "OK  Capturas     Verde  Jugar     Atrás  Biblioteca"),
-            Focus::Strip(_) => tr!("OK  View     Green  Play     Back  Library", "OK  Ver     Verde  Jugar     Atrás  Biblioteca"),
+            Focus::Store => tr!(
+                &[(Key::LeftRight, "Change the store"), (Key::Back, "Library")],
+                &[(Key::LeftRight, "Cambiar de tienda"), (Key::Back, "Biblioteca")]
+            ),
+            Focus::Play => tr!(&[(Key::Ok, "Play"), (Key::Back, "Library")], &[(Key::Ok, "Jugar"), (Key::Back, "Biblioteca")]),
+            Focus::Screenshots => tr!(
+                &[(Key::Ok, "Screenshots"), (Key::Play, "Play"), (Key::Back, "Library")],
+                &[(Key::Ok, "Capturas"), (Key::Play, "Jugar"), (Key::Back, "Biblioteca")]
+            ),
+            Focus::Strip(_) => tr!(
+                &[(Key::Ok, "View"), (Key::Play, "Play"), (Key::Back, "Library")],
+                &[(Key::Ok, "Ver"), (Key::Play, "Jugar"), (Key::Back, "Biblioteca")]
+            ),
         }
     }
 }

@@ -362,13 +362,16 @@ impl App {
             Stage::Installing => (tr!("Installing. The app will close and open again.", "Instalando. La app se cerrará y se volverá a abrir.").to_owned(), 1.0),
             Stage::Offer | Stage::Manual(_) => {
                 let scrolls = rows.len() > visible_rows();
-                let hint = match (scrolls, buttons.len() > 1) {
-                    (true, true) => tr!("Up/Down  Scroll     Left/Right  Move     OK  Choose", "Arriba/Abajo  Desplazar     Izq./Der.  Mover     OK  Elegir"),
-                    (true, false) => tr!("Up/Down  Scroll", "Arriba/Abajo  Desplazar"),
-                    (false, true) => tr!("Left/Right  Move     OK  Choose", "Izq./Der.  Mover     OK  Elegir"),
-                    (false, false) => "",
+                let hint: Hints = match (scrolls, buttons.len() > 1) {
+                    (true, true) => tr!(
+                        &[(Key::UpDown, "Scroll"), (Key::LeftRight, "Move"), (Key::Ok, "Choose")],
+                        &[(Key::UpDown, "Desplazar"), (Key::LeftRight, "Mover"), (Key::Ok, "Elegir")]
+                    ),
+                    (true, false) => tr!(&[(Key::UpDown, "Scroll")], &[(Key::UpDown, "Desplazar")]),
+                    (false, true) => tr!(&[(Key::LeftRight, "Move"), (Key::Ok, "Choose")], &[(Key::LeftRight, "Mover"), (Key::Ok, "Elegir")]),
+                    (false, false) => &[],
                 };
-                p.text(window, hint, BOX.x + BOX.w - PAD, BUTTON_Y + 20.0, 26.0, DIM, false, Align::Right);
+                hints::draw(p, window, hint, BOX.x + BOX.w - PAD, BUTTON_Y + 20.0, 26.0, DIM);
                 return;
             }
         };

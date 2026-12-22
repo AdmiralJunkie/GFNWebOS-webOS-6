@@ -27,9 +27,12 @@ use crate::{TV, Update, Updates};
 
 mod detail;
 mod diagnostics;
+pub mod hints;
 mod library;
 mod profiles;
 mod update;
+
+use hints::{Hints, Key};
 
 use diagnostics::Diagnostics;
 use library::{Art, Library};
@@ -169,7 +172,7 @@ struct Menu {
     /// What Back does.
     back: Action,
     /// Small print under the buttons: what Back does when no button says it, and an error's code.
-    foot: (String, String),
+    foot: (Hints, String),
 }
 
 impl Menu {
@@ -180,7 +183,7 @@ impl Menu {
     /// An error in plain words, with its code in the corner.
     fn problem(title: &str, error: &str, items: Vec<(String, Action)>, back: Action) -> Self {
         eprintln!("{title}: {error}");
-        Self { foot: (String::new(), lang::problem_code(error).to_owned()), ..Self::new(title, lang::problem(error), items, back) }
+        Self { foot: (&[], lang::problem_code(error).to_owned()), ..Self::new(title, lang::problem(error), items, back) }
     }
 
     fn shown(&self) -> usize {
@@ -279,6 +282,10 @@ pub struct App {
     mouse: (f32, f32),
     stick: (i8, i8),
     held: Option<Held>,
+    /// Each connected controller's buttons, by its id.
+    pad_glyphs: HashMap<i32, hints::Glyphs>,
+    /// The buttons of what was used last.
+    used_glyphs: hints::Glyphs,
     clock: Instant,
     /// Developer aid: save the frame drawn at this time to this file, then exit.
     screenshot: Option<(Instant, PathBuf)>,
@@ -347,6 +354,8 @@ impl App {
             mouse: (-1.0, -1.0),
             stick: (0, 0),
             held: None,
+            pad_glyphs: HashMap::new(),
+            used_glyphs: hints::Glyphs::Remote,
             clock: Instant::now(),
             screenshot: None,
         }
@@ -440,7 +449,7 @@ impl App {
                 self.screen = Screen::Settings;
                 self.settings_tab = SettingsTab::General;
                 self.settings_on_tabs = false;
-                self.settings_focus = 1;
+                self.settings_focus = 2;
                 self.diagnostics = Some(Diagnostics::preview());
             }
             "accounts" => {
@@ -650,7 +659,7 @@ impl App {
             (tr!("Use another account", "Usar otra cuenta").to_owned(), Action::PickAccount),
         ];
         let mut menu = Menu::problem(tr!("Your library didn't load", "Tu biblioteca no cargó"), error, items, Action::Exit);
-        menu.foot.0 = tr!("Back  Exit", "Atrás  Salir").into();
+        menu.foot.0 = tr!(&[(Key::Back, "Exit")], &[(Key::Back, "Salir")]);
         self.menu = Some(menu);
         self.dirty = true;
     }
@@ -823,6 +832,7 @@ impl App {
     /// Everything but controller hot-plug and quit, which the main loop owns.
     pub fn event(&mut self, event: InputEvent, input: &mut InputCapture, window: &Window) {
         self.track_held(&event);
+        self.track_device(&event);
         if self.stream_has_input() && self.keyboard.is_some() {
             match event {
                 InputEvent::Text(text) => input.type_text(text.as_str()),
@@ -929,6 +939,50 @@ impl App {
                     self.nav(nav);
                 }
             }
+        }
+    }
+
+    /// A controller connected, with its layout in `gfn-input`: the hints show its buttons, as it
+    /// is likely to be picked up next.
+    pub fn controller_connected(&mut self, id: i32, layout: &str) {
+        self.dirty = true;
+        let glyphs = hints::Glyphs::of_layout(layout);
+        self.pad_glyphs.insert(id, glyphs);
+        self.used_glyphs = glyphs;
+    }
+
+    pub fn controller_disconnected(&mut self, id: i32) {
+        self.pad_glyphs.remove(&id);
+        self.dirty = true;
+    }
+
+    /// Notes what the user has in hand, for the button hints.
+    fn track_device(&mut self, event: &InputEvent) {
+        let used = match *event {
+            InputEvent::ControllerButton { instance_id, pressed: true, .. } => self.pad_glyphs.get(&instance_id).copied().or(Some(hints::Glyphs::Xbox)),
+            InputEvent::ControllerAxis { instance_id, value, .. } if value.unsigned_abs() > STICK_THRESHOLD.unsigned_abs() => {
+                self.pad_glyphs.get(&instance_id).copied().or(Some(hints::Glyphs::Xbox))
+            }
+            InputEvent::Key { scancode, keycode, pressed: true, .. } => {
+                if [KEYCODE_RED, KEYCODE_GREEN, KEYCODE_BLUE].iter().any(|&code| is_remote_key(scancode, keycode, code)) {
+                    hints::colour_keys_seen();
+                }
+                Some(hints::Glyphs::Remote)
+            }
+            InputEvent::MouseButton { pressed: true, .. } => Some(hints::Glyphs::Remote),
+            _ => None,
+        };
+        if let Some(used) = used {
+            self.used_glyphs = used;
+        }
+    }
+
+    /// Puts the hints on the buttons chosen in Settings, or of what was used last.
+    fn show_glyphs(&mut self) {
+        let glyphs = hints::Glyphs::chosen(&self.stream_settings.buttons, self.used_glyphs);
+        if glyphs != hints::current() {
+            hints::set(glyphs);
+            self.dirty = true;
         }
     }
 
@@ -1327,6 +1381,7 @@ impl App {
         }
         self.dirty = false;
         self.last_render = Instant::now();
+        self.show_glyphs();
         self.painter.begin(window);
         match self.screen {
             Screen::Streaming { .. } if video => window.draw_video(),
@@ -1410,7 +1465,7 @@ impl App {
                     }
                     None => p.text(window, &status, CANVAS_W / 2.0, 610.0, 34.0, DIM, false, Align::Center),
                 }
-                footer(p, window, tr!("Back  Cancel", "Atrás  Cancelar"));
+                footer(p, window, tr!(&[(Key::Back, "Cancel")], &[(Key::Back, "Cancelar")]));
             }
             Screen::Streaming { first_frame, hint_until } => {
                 let (first_frame, hint) = (*first_frame, Instant::now() < *hint_until);
@@ -1429,7 +1484,7 @@ impl App {
                     Some(tr!("Click the picture to play  ·  Esc for the menu", "Haz clic en la imagen para jugar  ·  Esc para el menú"))
                 } else if hint && self.menu.is_none() {
                     Some(if TV {
-                        tr!("Back or PS/Xbox button: menu  ·  Red: statistics  ·  Green: keyboard", "Atrás o botón PS/Xbox: menú  ·  Rojo: estadísticas  ·  Verde: teclado")
+                        stream_hint()
                     } else {
                         tr!("Ctrl+Alt gives you the mouse back  ·  F3 for statistics", "Ctrl+Alt libera el ratón  ·  F3 para estadísticas")
                     })
@@ -1515,7 +1570,7 @@ impl App {
         let (hint, code) = &menu.foot;
         let y = layout.y + layout.h - 56.0;
         p.text(window, &p.fit(code, 20.0, false, (layout.w - 96.0) * 0.6), layout.x + 48.0, y + 3.0, 20.0, FAINT, false, Align::Left);
-        p.text(window, hint, layout.x + layout.w - 48.0, y, 24.0, DIM, false, Align::Right);
+        hints::draw(p, window, *hint, layout.x + layout.w - 48.0, y, 24.0, DIM);
     }
 }
 
@@ -1688,7 +1743,7 @@ impl App {
         let snapshot = self.controllers.clone();
         let p = &mut self.painter;
         p.text(window, tr!("Controllers", "Controles"), MARGIN, 64.0, 48.0, TEXT, true, Align::Left);
-        footer(p, window, tr!("OK  Select     Back  Done", "OK  Elegir     Atrás  Listo"));
+        footer(p, window, tr!(&[(Key::Ok, "Select"), (Key::Back, "Exit")], &[(Key::Ok, "Elegir"), (Key::Back, "Salir")]));
 
         let mut y = LIST_TOP;
         p.text(window, tr!("Pair a controller", "Emparejar un control"), MARGIN, y, 36.0, TEXT, true, Align::Left);
@@ -1774,6 +1829,7 @@ enum SettingRow {
     Launcher,
     TvGameMode,
     Vibration,
+    Buttons,
     Diagnostics,
 }
 
@@ -1798,6 +1854,7 @@ impl SettingRow {
             Self::Launcher => tr!("Steam opens in", "Steam se abre en"),
             Self::TvGameMode => tr!("TV Game mode while playing", "Modo Juego de la TV al jugar"),
             Self::Vibration => tr!("Controller vibration", "Vibración del mando"),
+            Self::Buttons => tr!("Buttons shown", "Botones en pantalla"),
         }
     }
 
@@ -1814,6 +1871,7 @@ impl SettingRow {
             Self::Region => tr!("The data centre to play from, kept for each provider. Automatic lets the service choose. Each region shows its ping from this TV.", "El centro de datos desde donde juegas, guardado por proveedor. En Automática elige el servicio. Cada región muestra su ping desde esta TV."),
             Self::Launcher => tr!("Big Picture can be used with a controller. Desktop is the normal Steam window, for a mouse and keyboard.", "Big Picture se maneja con un control. Escritorio es la ventana normal de Steam, para ratón y teclado."),
             Self::Vibration => tr!("Lets games vibrate your controller. Works with controllers plugged in by USB cable.", "Deja que los juegos hagan vibrar tu mando. Funciona con mandos conectados por cable USB."),
+            Self::Buttons => tr!("Which buttons the hints at the bottom of the screen show. Automatic follows the controller or remote you used last; choose one if your controller presents itself as another kind.", "Qué botones muestran las ayudas al pie de la pantalla. Automático sigue al mando o control que usaste por última vez; elige uno si tu mando se presenta como de otro tipo."),
             Self::TvGameMode => tr!("Less delay: the TV skips its picture processing while you play, in SDR and HDR. Your picture modes come back when the game ends.", "Menos retardo: la TV se salta su procesado de imagen mientras juegas, en SDR y en HDR. Tus modos de imagen vuelven al terminar el juego."),
         }
     }
@@ -1844,7 +1902,7 @@ impl SettingsTab {
         match self {
             Self::Picture => &[SettingRow::Resolution, SettingRow::FrameRate, SettingRow::Bitrate, SettingRow::Codec, SettingRow::Hdr, SettingRow::Player],
             Self::Play => &[SettingRow::Region, SettingRow::Launcher, SettingRow::TvGameMode, SettingRow::Vibration],
-            Self::General => &[SettingRow::Language, SettingRow::Diagnostics],
+            Self::General => &[SettingRow::Language, SettingRow::Buttons, SettingRow::Diagnostics],
             Self::Account => &[],
         }
     }
@@ -1941,6 +1999,7 @@ impl App {
         let own = self.account_settings_path();
         let mut settings = StreamSettings::load(if own.exists() { &own } else { &self.settings_path });
         settings.language = self.stream_settings.language;
+        settings.buttons = self.stream_settings.buttons.clone();
         settings
     }
 
@@ -2001,6 +2060,10 @@ impl App {
         match row {
             SettingRow::Diagnostics => tr!("Create a report", "Crear un informe").to_owned(),
             SettingRow::Language => s.language.name().to_owned(),
+            SettingRow::Buttons => {
+                let (_, english, spanish) = hints::CHOICES.iter().find(|(value, ..)| *value == s.buttons).unwrap_or(&hints::CHOICES[0]);
+                tr!(*english, *spanish).to_owned()
+            }
             SettingRow::Resolution => settings::RESOLUTIONS
                 .iter()
                 .find(|(value, _)| *value == s.resolution)
@@ -2081,6 +2144,10 @@ impl App {
             SettingRow::Launcher => s.big_picture = !s.big_picture,
             SettingRow::TvGameMode => s.tv_game_mode = next(&[false, true], s.tv_game_mode, forward, wrap),
             SettingRow::Vibration => s.vibration = next(&[false, true], s.vibration, forward, wrap),
+            SettingRow::Buttons => {
+                let values: Vec<&str> = hints::CHOICES.iter().map(|(value, ..)| *value).collect();
+                s.buttons = next(&values, s.buttons.as_str(), forward, wrap).to_owned();
+            }
         }
         self.stream_settings.fit_to_decoder();
         // At either end of its choices nothing changed, and nothing is saved.
@@ -2098,10 +2165,11 @@ impl App {
         if let Err(error) = saved.save(&self.account_settings_path()) {
             eprintln!("saving settings: {error}");
         }
-        // The language is the TV's, for every account and before signing in.
-        if row == SettingRow::Language {
+        // The language and the buttons are the TV's, for every account and before signing in.
+        if matches!(row, SettingRow::Language | SettingRow::Buttons) {
             let mut shared = StreamSettings::load(&self.settings_path);
             shared.language = self.stream_settings.language;
+            shared.buttons = self.stream_settings.buttons.clone();
             if let Err(error) = shared.save(&self.settings_path) {
                 eprintln!("saving settings: {error}");
             }
@@ -2187,10 +2255,16 @@ impl App {
         if !provider.is_empty() {
             p.text(window, &trf!("Signed in through {provider}", "Sesión iniciada con {provider}"), CANVAS_W - MARGIN, 72.0, 28.0, DIM, false, Align::Right);
         }
-        let hint = if on_tabs {
-            tr!("Left/Right  Section     Down  Choose     Back  Done", "Izq./Der.  Sección     Abajo  Elegir     Atrás  Listo")
+        let hint: Hints = if on_tabs {
+            tr!(
+                &[(Key::LeftRight, "Section"), (Key::Down, "Choose"), (Key::Back, "Exit")],
+                &[(Key::LeftRight, "Sección"), (Key::Down, "Elegir"), (Key::Back, "Salir")]
+            )
         } else {
-            tr!("Left/Right  Change     Up  Sections     Back  Done", "Izq./Der.  Cambiar     Arriba  Secciones     Atrás  Listo")
+            tr!(
+                &[(Key::LeftRight, "Change"), (Key::Pages, "Section"), (Key::Up, "Sections"), (Key::Back, "Exit")],
+                &[(Key::LeftRight, "Cambiar"), (Key::Pages, "Sección"), (Key::Up, "Secciones"), (Key::Back, "Salir")]
+            )
         };
         footer(p, window, hint);
 
@@ -2417,8 +2491,21 @@ fn brand(p: &mut Painter, window: &mut Window) {
     p.text(window, "GeForce NOW", MARGIN, 64.0, 48.0, TEXT, true, Align::Left);
 }
 
-fn footer(p: &mut Painter, window: &mut Window, text: &str) {
-    p.text(window, text, CANVAS_W - MARGIN, 1020.0, 26.0, DIM, false, Align::Right);
+/// How to reach the menu during a stream, for the device in hand. Statistics and the keyboard are
+/// in the menu; a remote with colour keys has them on Red and Green too.
+fn stream_hint() -> &'static str {
+    match hints::current() {
+        hints::Glyphs::Xbox => tr!("Xbox button: menu, with statistics and the keyboard", "Botón Xbox: menú, con estadísticas y teclado"),
+        hints::Glyphs::PlayStation => tr!("PS button: menu, with statistics and the keyboard", "Botón PS: menú, con estadísticas y teclado"),
+        hints::Glyphs::Remote if hints::colour_keys() => {
+            tr!("Back: menu  ·  Red: statistics  ·  Green: keyboard", "Atrás: menú  ·  Rojo: estadísticas  ·  Verde: teclado")
+        }
+        hints::Glyphs::Remote => tr!("Back: menu, with statistics and the keyboard", "Atrás: menú, con estadísticas y teclado"),
+    }
+}
+
+fn footer(p: &mut Painter, window: &mut Window, hints: Hints) {
+    hints::draw(p, window, hints, CANVAS_W - MARGIN, 1020.0, 26.0, DIM);
 }
 
 /// Eight dots chasing round a circle.

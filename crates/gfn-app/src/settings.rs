@@ -155,6 +155,9 @@ pub struct StreamSettings {
     pub vibration: bool,
     /// Of the interface and, where they offer it, the games.
     pub language: Language,
+    /// Whose buttons the hints show: `auto` (what was used last), `xbox`, `playstation` or
+    /// `remote`. The TV's, like the language.
+    pub buttons: String,
     /// What the signed-in account's membership includes; empty until the service says, and then
     /// no limit. Not saved: it belongs to the account, not to the TV.
     pub plan: Vec<PlanSize>,
@@ -182,6 +185,7 @@ impl Default for StreamSettings {
             tv_game_mode: true,
             vibration: true,
             language: Language::of_tv(),
+            buttons: "auto".into(),
             plan: Vec::new(),
         }
     }
@@ -219,6 +223,9 @@ impl StreamSettings {
         settings.tv_game_mode = stored["tvGameMode"].as_bool().unwrap_or(settings.tv_game_mode);
         settings.vibration = stored["vibration"].as_bool().unwrap_or(settings.vibration);
         settings.language = stored["language"].as_str().and_then(Language::from_code).unwrap_or(settings.language);
+        if let Some(buttons) = stored["buttons"].as_str().filter(|b| crate::ui::hints::CHOICES.iter().any(|(value, ..)| value == b)) {
+            settings.buttons = buttons.to_owned();
+        }
         for (provider, url) in stored["regions"].as_object().into_iter().flatten() {
             if let Some(url) = url.as_str() {
                 settings.regions.insert(provider.clone(), url.to_owned());
@@ -288,6 +295,7 @@ impl StreamSettings {
             "tvGameMode": self.tv_game_mode,
             "vibration": self.vibration,
             "language": self.language.code(),
+            "buttons": self.buttons,
         })
     }
 
@@ -357,6 +365,7 @@ mod tests {
             tv_game_mode: false,
             vibration: false,
             language: Language::Spanish,
+            buttons: "playstation".into(),
             plan: Vec::new(),
         };
         chosen.save(&path).unwrap();

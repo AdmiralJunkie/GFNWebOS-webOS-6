@@ -15,7 +15,8 @@ use crate::rumble::Command;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PadEvent {
-    Added { id: i32, name: String },
+    /// `layout` is the button layout chosen for it: `xbox`, `sony` or `sony-generic`.
+    Added { id: i32, name: String, layout: &'static str },
     Removed { id: i32 },
     /// `SDL_GameControllerButton` numbering. `at` is when the kernel took the event in.
     Button { id: i32, button: u8, pressed: bool, at: std::time::Instant },
@@ -374,7 +375,7 @@ mod linux {
                             if let Some(target) = target {
                                 let _ = rumble.send(Command::Attach(pad.id, target));
                             }
-                            let _ = sender.send(PadEvent::Added { id: pad.id, name: device_name(pad.fd) });
+                            let _ = sender.send(PadEvent::Added { id: pad.id, name: device_name(pad.fd), layout: pad.layout.name });
                             next_id += 1;
                             pads.push(pad);
                             wake();

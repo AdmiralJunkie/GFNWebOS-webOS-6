@@ -1,7 +1,7 @@
 //! GeForce NOW for LG webOS.
 //!
 //!     gfn-app [--core PATH] [--data-dir DIR] [--codec C] [--max-bitrate MBPS] [--verbose]
-//!             [--language en|es]
+//!             [--language en|es] [--buttons auto|xbox|playstation|remote]
 //!             [--screenshot FILE.png [--screenshot-after SECONDS]] [--preview SCREEN]
 //!             [--window WxH]
 //!
@@ -118,7 +118,8 @@ fn config(args: &[String]) -> Result<account::Config, String> {
     Ok(account::Config { core, data_dir, verbose })
 }
 
-/// The saved streaming settings, with `--codec`, `--max-bitrate` and `--language` overriding them for this run.
+/// The saved streaming settings, with `--codec`, `--max-bitrate`, `--language` and `--buttons`
+/// overriding them for this run.
 fn stream_settings(args: &[String], path: &std::path::Path) -> Result<settings::StreamSettings, String> {
     let mut stream = settings::StreamSettings::load(path);
     if let Some(codec) = flag(args, "--codec") {
@@ -129,6 +130,12 @@ fn stream_settings(args: &[String], path: &std::path::Path) -> Result<settings::
     }
     if let Some(code) = flag(args, "--language") {
         stream.language = lang::Language::from_code(code).ok_or_else(|| format!("--language {code}: expected en or es"))?;
+    }
+    if let Some(buttons) = flag(args, "--buttons") {
+        if !ui::hints::CHOICES.iter().any(|(value, ..)| *value == buttons) {
+            return Err(format!("--buttons {buttons}: expected auto, xbox, playstation or remote"));
+        }
+        stream.buttons = buttons.to_owned();
     }
     lang::set(stream.language);
     Ok(stream)
@@ -445,11 +452,15 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         while let Some(event) = held.take().or_else(|| pads.as_ref().and_then(|pads| pads.try_recv())) {
             match event {
-                PadEvent::Added { id, name } => {
+                PadEvent::Added { id, name, layout } => {
                     println!("controller connected: {name}");
                     input.controller_connected(id);
+                    app.controller_connected(id, layout);
                 }
-                PadEvent::Removed { id } => input.controller_disconnected(id),
+                PadEvent::Removed { id } => {
+                    input.controller_disconnected(id);
+                    app.controller_disconnected(id);
+                }
                 // The controllers work the TV's own menus meanwhile.
                 PadEvent::Button { .. } | PadEvent::Axis { .. } if backgrounded => {}
                 PadEvent::Button { id, button, pressed, at } => {
