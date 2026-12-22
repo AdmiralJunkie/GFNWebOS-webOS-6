@@ -12,9 +12,13 @@
 //! the decoder closes. If it cannot (the game ended on an SDR picture, the network went, the app was
 //! killed), the mode waits in its file for the next HDR picture.
 //!
-//! The modes found before a change are written to a file first, so a crash or a power cut mid-stream
-//! still gets them back ([`restore_left_over`] at the next start for SDR). A TV that refuses a mode,
-//! or names its modes differently, is left as it was.
+//! The SDR modes are hidden in turn while an HDR picture shows (seen on webOS 26), so the SDR mode is
+//! given back once the stream's picture is gone, and tried again for a while if it is refused.
+//!
+//! The modes found before a change are written to a file first and stay there until they are given
+//! back, so a crash, a power cut mid-stream or a refusal still gets them back
+//! ([`restore_left_over`] at the next start for SDR, or the end of the next stream). A TV that
+//! refuses a mode, or names its modes differently, is left as it was.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -31,6 +35,12 @@ const HDR_GAME: &str = "hdrGame";
 /// How long the TV is given to show its HDR modes once the decoder reports an HDR picture.
 const HDR_TRIES: u32 = 20;
 const HDR_RETRY: Duration = Duration::from_millis(500);
+/// How often, and how many times, an SDR mode the TV refused to take back is tried again.
+const SDR_RETRY: Duration = Duration::from_millis(500);
+const SDR_TRIES: u32 = 20;
+
+/// Counts the changes of the SDR mode: a give-back still being tried stops when a stream starts.
+static SDR_TURN: Mutex<u64> = Mutex::new(0);
 
 /// Game mode is on until this is dropped.
 #[must_use]
@@ -42,10 +52,14 @@ pub struct GameMode {
 
 impl GameMode {
     /// `None` if every kind of picture was already on Game, or the TV would not say or change.
-    /// `file` keeps the modes to go back to.
+    /// `file` keeps the modes to go back to, one an earlier stream could not give back included.
     pub fn start(file: &Path) -> Option<Self> {
+        let mut turn = sdr_turn();
+        *turn += 1;
         let current: Vec<(&str, Option<String>)> = GAME_MODES.iter().map(|&(range, _)| (range, mode(range))).collect();
-        let before = to_change(&current);
+        let left = left_over(file);
+        let mut before = to_change(&current);
+        before.extend(left.clone());
         if before.is_empty() {
             return None;
         }
@@ -56,6 +70,10 @@ impl GameMode {
         }
         let mut changed = Map::new();
         for (range, old) in before {
+            if left.contains_key(&range) && current.iter().any(|(r, mode)| *r == range && is_game(r, mode.as_deref())) {
+                changed.insert(range, old);
+                continue;
+            }
             let game = GAME_MODES.iter().find(|(r, _)| *r == range).map(|(_, game)| *game).unwrap_or_default();
             match set_mode(&range, game) {
                 Ok(()) => {
@@ -82,22 +100,74 @@ impl Drop for GameMode {
 
 /// Gives back the modes a stream that never ended left on Game.
 pub fn restore_left_over(file: &Path) {
-    let Some(before) = std::fs::read(file).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()) else {
+    let before = left_over(file);
+    if before.is_empty() {
+        let _ = std::fs::remove_file(file);
         return;
-    };
+    }
     println!("picture: giving back the modes an earlier stream left on Game");
-    restore(before.as_object().unwrap_or(&Map::new()), file);
+    restore(&before, file);
 }
 
 fn restore(before: &Map<String, Value>, file: &Path) {
+    let mine = {
+        let mut turn = sdr_turn();
+        *turn += 1;
+        if give_back(before, file, set_mode).is_empty() {
+            return;
+        }
+        *turn
+    };
+    // Refused while an HDR picture shows: the TV may need a moment to let go of it.
+    let file = file.to_owned();
+    std::thread::spawn(move || {
+        for _ in 0..SDR_TRIES {
+            std::thread::sleep(SDR_RETRY);
+            let turn = sdr_turn();
+            if *turn != mine || give_back(&left_over(&file), &file, set_mode).is_empty() {
+                return;
+            }
+        }
+        eprintln!("picture: the TV keeps Game for now; the mode to go back to waits for the next stream or start");
+    });
+}
+
+/// Sets each mode and returns those the TV refused, which stay in `file`.
+fn give_back(before: &Map<String, Value>, file: &Path, mut set: impl FnMut(&str, &str) -> Result<(), String>) -> Map<String, Value> {
+    let mut refused = Map::new();
     for (range, old) in before {
-        let Some(old) = old.as_str() else { continue };
-        match set_mode(range, old) {
-            Ok(()) => println!("picture: {range} back on {old}"),
-            Err(error) => eprintln!("picture: {range}: {error}"),
+        let Some(mode) = old.as_str() else { continue };
+        match set(range, mode) {
+            Ok(()) => println!("picture: {range} back on {mode}"),
+            Err(error) => {
+                eprintln!("picture: {range} not back on {mode} yet: {error}");
+                refused.insert(range.clone(), old.clone());
+            }
         }
     }
-    let _ = std::fs::remove_file(file);
+    if refused.is_empty() {
+        let _ = std::fs::remove_file(file);
+    } else if let Err(error) = std::fs::write(file, Value::Object(refused.clone()).to_string()) {
+        eprintln!("picture: {}: {error}", file.display());
+    }
+    refused
+}
+
+/// The modes `file` keeps to go back to; none if it is missing or damaged.
+fn left_over(file: &Path) -> Map<String, Value> {
+    let stored = std::fs::read(file).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    match stored {
+        Some(Value::Object(modes)) => modes.into_iter().filter(|(range, mode)| mode.is_string() && GAME_MODES.iter().any(|(r, _)| r == range)).collect(),
+        _ => Map::new(),
+    }
+}
+
+fn is_game(range: &str, mode: Option<&str>) -> bool {
+    GAME_MODES.iter().any(|&(r, game)| r == range && mode == Some(game))
+}
+
+fn sdr_turn() -> std::sync::MutexGuard<'static, u64> {
+    SDR_TURN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The kinds of picture to change, with the mode each one has now: those not on Game already.
@@ -258,6 +328,27 @@ mod tests {
     fn only_a_picture_not_on_game_is_changed() {
         assert_eq!(Value::Object(to_change(&[("sdr", Some("standard".to_owned()))])), json!({ "sdr": "standard" }));
         assert!(to_change(&[("sdr", Some("game".to_owned()))]).is_empty());
+    }
+
+    #[test]
+    fn a_mode_the_tv_refuses_waits_in_its_file() {
+        let file = std::env::temp_dir().join(format!("gfn-picture-sdr-{}", std::process::id()));
+        let before = to_change(&[("sdr", Some("normal".to_owned()))]);
+        std::fs::write(&file, Value::Object(before.clone()).to_string()).unwrap();
+        // An HDR picture still on screen: refused, and not forgotten.
+        assert_eq!(give_back(&before, &file, |_, _| Err("no matched item".into())), before);
+        assert_eq!(left_over(&file), before);
+        // The picture is gone.
+        let mut asked = Vec::new();
+        let refused = give_back(&left_over(&file), &file, |range, mode| {
+            asked.push((range.to_owned(), mode.to_owned()));
+            Ok(())
+        });
+        assert!(refused.is_empty() && !file.exists());
+        assert_eq!(asked, [("sdr".to_owned(), "normal".to_owned())]);
+        std::fs::write(&file, "damaged").unwrap();
+        assert!(left_over(&file).is_empty());
+        std::fs::remove_file(&file).unwrap();
     }
 
     #[test]

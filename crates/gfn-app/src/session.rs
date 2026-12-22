@@ -360,11 +360,14 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
             Err(error) => break Err(error),
         }
     };
-    // While the picture is still on screen: the TV takes an HDR mode only then.
-    drop(picture);
+    // The TV takes an HDR mode only while an HDR picture shows, and an SDR one only when none does.
+    let (sdr_mode, hdr_mode) = picture;
+    drop(hdr_mode);
     let _ = engine_call(&mut engine, json!({"type": "stop", "reason": "user"}));
     let stopped = seat.stop();
-    let _ = engine.handle(command(json!({"type": "shutdown"}))?);
+    let shutdown = command(json!({"type": "shutdown"})).map(|shutdown| engine.handle(shutdown));
+    drop(sdr_mode);
+    shutdown?;
     outcome.and(stopped)
 }
 
