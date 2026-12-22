@@ -381,28 +381,29 @@ impl App {
         p.round_rect(window, Rect::new(track.x, track.y, (done * track.w).max(12.0), track.h), 6.0, ACCENT);
     }
 
-    /// Developer aid: two releases newer than this build, with the notes open when `open`.
+    /// Developer aid: a release newer than this build, with the notes open when `open`.
     pub(super) fn preview_update(&mut self, open: bool) {
         self.preview_library(false);
         let notes = "### English\n\n\
                      #### Added\n\
-                     - Update the app from the TV itself: choose **Update now** or **Later**\n\
-                     - The notes of a new version in the app's language\n\
-                     - Covers are downloaded at the size they are shown, so the library opens sooner and takes much less of the TV's storage\n\n\
+                     - 1440p at 120 fps with H.265, on webOS 6 and newer\n\
+                     - The foot of each screen shows the buttons of your controller, Xbox or PlayStation, or of your remote\n\
+                     - **Try the vibration** in Settings, Play\n\n\
                      #### Fixed\n\
-                     - The keyboard no longer stays open after a search\n\n\
+                     - Quitting a game from its own menu goes back to your library\n\
+                     - The TV gets its picture mode back after a game that ended in HDR\n\n\
                      ### Español\n\n\
                      #### Novedades\n\
-                     - Actualiza la app desde la propia TV: elige **Actualizar ahora** o **Más tarde**\n\
-                     - Las notas de una versión nueva en el idioma de la app\n\
-                     - Las carátulas se descargan al tamaño en que se ven: la biblioteca abre antes y ocupa mucho menos espacio en la TV\n\n\
+                     - 1440p a 120 fps con H.265, desde webOS 6\n\
+                     - El pie de cada pantalla muestra los botones de tu mando, Xbox o PlayStation, o de tu control remoto\n\
+                     - **Probar la vibración** en Configuración, Juego\n\n\
                      #### Correcciones\n\
-                     - El teclado ya no se queda abierto tras una búsqueda";
+                     - Salir de un juego desde su propio menú vuelve a tu biblioteca\n\
+                     - La TV recupera su modo de imagen después de un juego que terminó en HDR";
         let package = Package { url: String::new(), sha256: String::new(), size: 0 };
-        self.releases = vec![
-            Release { version: "1.2.0".into(), date: "2026-11-20".into(), notes: notes.into(), url: release::releases_page(), package: Some(package) },
-            Release { version: "1.1.0".into(), date: "2026-11-02".into(), notes: String::new(), url: String::new(), package: None },
-        ];
+        // The next fix release after the one running.
+        let next = release::VERSION.rsplit_once('.').map_or_else(String::new, |(start, patch)| format!("{start}.{}", patch.parse::<u32>().unwrap_or(0) + 1));
+        self.releases = vec![Release { version: next, date: "2026-12-22".into(), notes: notes.into(), url: release::releases_page(), package: Some(package) }];
         self.installable = true;
         self.library.set_update(true);
         self.offered = true;

@@ -832,7 +832,20 @@ impl App {
             sample("Counter-Strike 2", "counter-strike-2", &["SHOOTER"], false),
             sample("Hollow Knight", "hollow-knight", &["ADVENTURE", "INDIE"], false),
         ]);
-        self.library.set_genre_names(HashMap::from([("RPG".to_owned(), "Role-Playing".to_owned())]));
+        let genres = tr!(
+            [("RPG", "Role-Playing")].as_slice(),
+            [
+                ("ACTION", "Acción"),
+                ("ADVENTURE", "Aventura"),
+                ("RACING", "Carreras"),
+                ("RPG", "Rol"),
+                ("SHOOTER", "Disparos"),
+                ("SIMULATION", "Simulación"),
+                ("STRATEGY", "Estrategia"),
+            ]
+            .as_slice()
+        );
+        self.library.set_genre_names(genres.iter().map(|&(genre, name)| (genre.to_owned(), name.to_owned())).collect());
         if genre_menu {
             self.library.focus = Focus::Toolbar(1);
             self.library.genre_menu = Some(0);

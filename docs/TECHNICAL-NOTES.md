@@ -67,9 +67,10 @@ Works on it:
 - the app reads the video pipeline's messages in [webOS 5 numbering](#webos-5-and-newer): frames
   shown, the HDR change, the TV's HDR Game mode;
 - 1080p120 H.265 with every frame shown and 15 to 17 ms of display lag; 4K60 H.265 HDR in Warzone,
-  54 to 60 Mbps, 33 to 58 ms; 1440p and 4K at 120 fps are refused, as on the UM7400;
-- [vibration over Bluetooth](#controller-vibration), with an Xbox controller and a GameSir that
-  presents itself as a DualShock 4;
+  54 to 60 Mbps, 33 to 58 ms; 4K at 120 fps is refused, as on the UM7400;
+- [1440p120 H.265 declared as 4K60](#1440p-at-120-fps), with none of the frames dropped;
+- [vibration over Bluetooth](#controller-vibration) with a GameSir that presents itself as a
+  DualShock 4, though not with an Xbox controller;
 - [leaving the app](#leaving-the-app) with Home and coming back, in and after the first minute;
 - about 6 ms of ping to LATAM North (Bogotá) over Wi-Fi.
 
@@ -177,15 +178,19 @@ The TV's own picture processing comes on top, after the point where the app meas
 picture mode for HDR is separate from the one for SDR, and the app puts both on **Game** during a
 stream (`crates/gfn-luna/src/picture.rs`, the "TV Game mode while playing" setting):
 
-- The SDR mode changes as the stream starts and goes back as it ends.
+- The SDR mode changes as the stream starts and goes back once its picture is gone. While an HDR
+  picture shows, webOS 26 hides the SDR modes and refuses them, so a game that ended in HDR left the
+  TV on Game: up to 1.4.2 the app then forgot the old mode. Now it tries again for ten seconds, and
+  the mode stays in its file for the next stream or start until the TV takes it.
 - The HDR mode cannot be changed like that. The setting's description lists every mode with a
   `visible` flag, and the HDR ones (`hdrStandard`, `hdrGame`…) are visible only while HDR video
   plays. The settings service refuses a hidden value ("There is No matched extended item:
   pictureMode"), from root as well as from the app. So the app changes the HDR mode when the decoder
   reports an HDR picture (Starfish callback 42), and gives it back as the stream ends, before the
-  decoder closes. A game that ends on an SDR picture, a lost network or a killed app leaves HDR Game
-  on until a later stream ends on an HDR picture (or shows one with the setting off), which gives
-  the old mode back.
+  decoder closes. A game that ends on an SDR picture, a lost network, a killed app or one that the TV
+  closes (webOS 26 takes the HDR picture away before the app can answer) leaves HDR Game on until a
+  later stream ends on an HDR picture (or shows one with the setting off), which gives the old mode
+  back.
 
 Before a change the old mode is written to a file (`picture-modes.json`, `picture-mode-hdr.json` in
 the app's data folder), so a crash still gets it back.
@@ -260,6 +265,44 @@ only what the TV's decoder lists for the chosen codec and size, plus higher fram
 `crates/gfn-app/src/settings.rs`). A saved choice beyond that is lowered when Settings load. A TV
 without the file is offered everything, as before.
 
+### 4K in H.264
+
+Settings offer H.264 up to 1440p. In 4K the server sends only the top half of each picture. A
+recording from the 75NU855BPSA has one slice per frame that ends after 68 of its 135 rows of
+macroblocks, and FFmpeg finds the other 67 missing in every frame. No packets were lost, and none
+arrive for the other half. The TV fills the gap with noise, its firmware logs a "BS error (MB-VLD)"
+for each frame, and it decodes 25 frames of every 30, so the picture falls further behind: over 20 s
+after two minutes. It reports those frames as shown.
+
+The decoder itself is fine: it played 4K H.264 test clips at 30 fps with one, two and four slices per
+frame, about 0.25 s behind. The server's own proposal for the stream splits the encoding
+(`videoSplitEncodeStripsPerFrame:63`). Asking for 0 or 1 strips, no dynamic splitting or four slices
+changed nothing.
+
+### 1440p at 120 fps
+
+1440p at 120 fps has fewer pixels a second (442 million) than 4K at 60 (498 million), yet declared as
+what it is the TV refuses it. On the 75NU855BPSA (webOS 26) it plays when `adaptiveStreaming` declares
+3840x2160 at 60 fps instead (`declared_picture` in `crates/gfn-sink/src/lib.rs`): in Warzone the TV
+showed 120 frames a second in the menus, its panel reported 120 Hz, and in six minutes, with the game
+sending 70 to 109 fps in play, the pipeline dropped none and no packets were lost for good. Display
+lag was 18 to 28 ms at a steady 120 fps and 25 to 57 ms in play, so 1080p at 120 fps still answers
+sooner.
+
+It is offered with H.265 only, from webOS 6 on, and only on a TV that lists H.265 at 60 fps. It is also
+reported to work on an OLED48A16LA with webOS 6; the versions in between have not been tried. Nothing
+changes on webOS 4 and 5. If a TV refuses it, or shows no picture, the setting goes back to 60 fps and
+a message says so. The first run on a TV learns its webOS version and keeps it in `webos-major`, since
+the settings are read before the TV answers.
+
+### 100 Mbps
+
+Offered only where the TV lists that much for the codec: the 75NU855BPSA lists 150 Mbps for H.265, the
+UM7400 50. A TV without the list stops at 75, as before. On the 75NU855BPSA, over 5 GHz Wi-Fi on channel
+149, the Resident Evil 4 demo at 1440p120 in HDR took up to 80 Mbps: for about six minutes above 60 Mbps
+it kept 117 fps on average with 31 ms of display lag and 7.5 ms of ping, no frame was dropped, and every
+lost packet was asked for again or rebuilt in time.
+
 ## Wi-Fi
 
 Over Wi-Fi the stream stuttered about every half second: the network paused (gaps of about 480 ms
@@ -279,6 +322,13 @@ Other limits:
   ms now and then, with a few packets lost and repaired. That points at the router or the rest of
   the network. Taking a screenshot of the TV or reading its state during a game also makes it
   stutter, so tests don't do that while playing.
+- The router's channel can be the whole problem, with a strong signal and a fast link. On the
+  75NU855BPSA (channel 36, −48 dBm, 866 Mbit/s) the TV waited up to 3.4 s for the router's answer
+  during a game while a PC on the same router waited 21 ms at most. Bursts of about 16 packets were
+  lost and the picture stood still for 1 to 3 s: 56 to 201 bursts in the first 280 s of three games,
+  with 1.4.2 as with later code, and with the controller on Bluetooth or on a cable. Without a game
+  nothing showed. On channel 149 the same game lost no burst in 330 s and the router always answered
+  within 24 ms. To check, ping the router from the TV and from a computer at once, during a game.
 - Receiving and decrypting video takes about 0.3 ms of one core per packet on the UM7400. In It Takes
   Two at 1080p60 that was three quarters of a core for 24 Mbps of video, with no frame dropped. All of
   it runs on one thread, so a much higher bitrate may not fit.
@@ -349,6 +399,14 @@ lent to more than one person. The server stopped sending at once, with no loss, 
 on the account, being pushed out by the app's return and starting it again. The app now says so in
 that case: "This account started playing on another device, so GeForce NOW closed the session here."
 
+### Quitting the game from its own menu
+
+Then the server just stops sending, which looks like a lost network: the app waited out the silent
+connection and tried to take the seat up again. The server sends pictures even of a still screen, so
+after 2.5 s without any the app asks the service about the session (`session.poll`), then again after 5
+and 10 s of quiet. If the service says it is over, the app goes back to the library, with a message
+only when another device took the account. Any other answer, or none, changes nothing.
+
 ## Leaving the app
 
 webOS keeps an app running when Home is pressed or another app comes to the front: on the webOS 26
@@ -379,6 +437,14 @@ opened again, on the same server, at 60 fps and 6 ms. The queue still runs while
 Away with no stream, the app costs the TV little: about 36 MB of memory and 1% of a core on the
 webOS 26 TV, the engine 4 MB more. What the wait costs is the account's time: the game goes on in the
 cloud until the seat is given back, which is why it is not kept longer than 10 minutes.
+
+### Closing the app
+
+When the TV closes the app, taking the window down can crash inside the TV's own libraries: a user's
+webOS 23 TV did it off screen, and the webOS 26 one with a game on screen (`signal 11`, address
+`0x14`, right after SDL let go of its Wayland queue). By then the seat is given back and the picture
+mode restored, so once a game was played, or off screen, the app ends its process there
+(`_exit`) and leaves the window to the system.
 
 ## Xbox controllers over Bluetooth
 
@@ -423,8 +489,17 @@ Which controllers vibrate depends on the TV:
 
 - **USB**: xpad, for Xbox controllers and those that present themselves as one, on every TV.
 - **Bluetooth on webOS 26**: the kernel (6.12) makes each controller through `/dev/uhid` with its own
-  driver: hid-microsoft for an Xbox controller (`045e:02fd`), hid-playstation for a DualShock 4 or
-  a controller that presents itself as one (a GameSir, `054c:09cc`). Both vibrate.
+  driver:
+  - hid-playstation for a DualShock 4 or a controller that presents itself as one (a GameSir,
+    `054c:09cc`): it vibrates. With an Xbox controller connected as well, nothing reached it;
+  - hid-microsoft for an Xbox controller (`045e:02fd`): it offers vibration and takes every write
+    without error, and the controller never moved. Nor did it with the app closed, right after a
+    restart of the TV, or with its rumble report written to `hidraw` or sent with `HIDIOCSOUTPUT`
+    and `HIDIOCSFEATURE`. The Bluetooth service's own `hid/internal/sendData` answers
+    `returnValue: true` with the report, with and without the HID header in front, and nothing moves;
+    its `hid/internal/setReport` refuses it ("The operation can not be performed at this time").
+    Only that one controller was tried, and whether its motors work elsewhere is not known. 1.4.2 was
+    wrongly announced as making it vibrate.
 - **Bluetooth on the UM7400 (webOS 4)**: no vibration, and no way round was found:
   - The TV's Bluetooth stack (MediaTek's Bluedroid, in `webos-bluetooth-service`) runs in user space
     and makes each controller through `/dev/uhid` with the hid-generic driver: no force feedback.
@@ -433,8 +508,20 @@ Which controllers vibrate depends on the TV:
   - The service's own `hid/internal/sendData` and `hid/internal/setReport` (type `output`) answer
     `returnValue: true` with the same report, with and without its id: nothing either.
 
-A generic USB receiver (Zikway `3537:1041`, GameSir T4n Lite) shows up as a HID gamepad without force
-feedback. The same controller on a USB-C cable presents itself as an Xbox 360 controller (xpad).
+A GameSir T4n Lite on a USB cable presents itself in one of several modes, shown by its light. In
+yellow (Android) it is a HID gamepad (Zikway `3537:1041`) without force feedback: it plays and does
+not vibrate. Holding View and Menu for 2 seconds changes the mode; in green (XInput) it is an Xbox 360
+controller (`3537:1040`), which xpad takes on webOS 26, and it vibrates. Kernel 6.12's xpad knows
+GameSir's number; an older TV's may not, which has not been tried.
+
+### The motors of PlayStation controllers
+
+For a controller that presents itself as a PlayStation one, the game's vibration comes as a DualShock
+4 output report (id 5), which has the right motor first (byte 4: small, high frequency) and then the
+left one (byte 5: large, low frequency), as SDL and Linux's hid-playstation write it. The engine read
+them the other way round, so every vibration went to the wrong motor and light ones felt strong. It
+showed in Fortnite: it drove the strong motor of a GameSir alone, and the weak one of a user's Xbox
+controller in all that its log kept. OpenNOW has the same mistake.
 
 ### A motor that kept turning
 
@@ -458,7 +545,7 @@ again a second later. When a stream ends the log sums it up (`rumble: controller
 written, stop sent again 236 times, longest on 3845 ms`).
 
 Most of the server's messages give no duration: the engine takes 1 s for those. Fortnite drives the
-strong motor alone, in ramps of small steps. In 25 minutes of it with a GameSir over Bluetooth, timed
+weak motor alone, in ramps of small steps. In 25 minutes of it with a GameSir over Bluetooth, timed
 from the app: 3,448 messages, 1,118 writes, 139 vibrations, half shorter than 0.3 s, 95% shorter
 than 1 s, the longest 2.5 s while the game renewed it. No motor stayed on.
 

@@ -576,9 +576,13 @@ impl App {
         game.screenshots =
             (1..=12).map(|i| format!("{images}/screenshots_{i:02}.jpg")).filter(|path| std::path::Path::new(path).exists()).collect();
         game.description = Some(
-            "Cyberpunk 2077 is an open-world, action-adventure RPG set in the dark future of Night City — a dangerous \
-             megalopolis obsessed with power, glamor, and ceaseless body modification."
-                .into(),
+            tr!(
+                "Cyberpunk 2077 is an open-world, action-adventure RPG set in the dark future of Night City — a dangerous \
+                 megalopolis obsessed with power, glamor, and ceaseless body modification.",
+                "Cyberpunk 2077 es un RPG de acción y aventura en mundo abierto, ambientado en el oscuro futuro de Night \
+                 City: una megalópolis peligrosa, obsesionada con el poder, el glamur y la modificación corporal."
+            )
+            .into(),
         );
         game.rating = Some("PEGI 18".into());
         game.released = Some("2020-12-10T00:00:00.000000+0000".into());

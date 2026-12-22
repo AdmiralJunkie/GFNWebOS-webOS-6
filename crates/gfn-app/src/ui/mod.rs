@@ -408,23 +408,23 @@ impl App {
                 self.screen = Screen::Streaming { first_frame: true, hint_until: Instant::now() };
                 self.stats_visible = true;
                 self.profile = Some(Profile {
-                    resolution: "1920x1080".into(),
-                    fps: Some(60),
+                    resolution: "2560x1440".into(),
+                    fps: Some(120),
                     codec: "H265".into(),
-                    max_bitrate_mbps: Some(20.0),
+                    max_bitrate_mbps: Some(100.0),
                     server: "eu-netherlands-north".into(),
                     gpu: "L40G".into(),
                     hdr: true,
                 });
                 self.stats = Some(Stats {
-                    fps: Some(59.8),
-                    bitrate_mbps: Some(18.4),
+                    fps: Some(118.6),
+                    bitrate_mbps: Some(71.4),
                     ping_ms: Some(14.0),
                     jitter_ms: Some(1.2),
                     loss_percent: Some(0.0),
                     decode_ms: Some(0.4),
-                    display_lag_ms: Some(48),
-                    picture: Some(gfn_sink::PictureStats { shown: 59, dropped: 0, late: 1 }),
+                    display_lag_ms: Some(31),
+                    picture: Some(gfn_sink::PictureStats { shown: 119, dropped: 0, late: 1 }),
                     input_delay_ms: Some((1.4, 3.0)),
                 });
             }
