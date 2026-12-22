@@ -14,7 +14,9 @@ use crate::lang::Language;
 pub const RESOLUTIONS: [(&str, &str); 4] =
     [("1280x720", "720p"), ("1920x1080", "1080p"), ("2560x1440", "1440p"), ("3840x2160", "4K")];
 pub const FRAME_RATES: [u32; 3] = [30, 60, 120];
-pub const BITRATES: [u32; 9] = [10, 15, 20, 25, 30, 40, 50, 60, 75];
+pub const BITRATES: [u32; 10] = [10, 15, 20, 25, 30, 40, 50, 60, 75, 100];
+/// The most to offer on a TV that doesn't list what its decoder takes.
+const UNLISTED_BITRATE: u64 = 75;
 /// No "auto": the core starts an embedded stream with "auto" as H.264, which would hide H.265.
 /// [`codecs`] leaves out AV1 where the TV says it cannot decode it.
 pub const CODECS: [(&str, &str); 3] = [("h264", "H.264"), ("h265", "H.265"), ("av1", "AV1")];
@@ -123,13 +125,9 @@ fn frame_rates_in(config: Option<&Value>, codec: &str, resolution: &str, fast_14
 }
 
 fn bitrates_in(config: Option<&Value>, codec: &str) -> Vec<u32> {
-    match config.and_then(|config| decoder_limit(config, codec)).and_then(|limit| limit.bitrate) {
-        Some(most) => {
-            let rates: Vec<u32> = BITRATES.iter().copied().filter(|&rate| u64::from(rate) <= most).collect();
-            if rates.is_empty() { BITRATES[..1].to_vec() } else { rates }
-        }
-        None => BITRATES.to_vec(),
-    }
+    let most = config.and_then(|config| decoder_limit(config, codec)).and_then(|limit| limit.bitrate).unwrap_or(UNLISTED_BITRATE);
+    let rates: Vec<u32> = BITRATES.iter().copied().filter(|&rate| u64::from(rate) <= most).collect();
+    if rates.is_empty() { BITRATES[..1].to_vec() } else { rates }
 }
 
 /// The [`CODECS`] this TV can be offered.
@@ -434,8 +432,11 @@ mod tests {
     fn bitrates_stop_at_what_the_decoder_lists() {
         let config: Value = serde_json::from_str(UM7400).unwrap();
         assert_eq!(bitrates_in(Some(&config), "h265"), [10, 15, 20, 25, 30, 40, 50]);
-        assert_eq!(bitrates_in(Some(&config), "av1"), BITRATES);
-        assert_eq!(bitrates_in(None, "h265"), BITRATES);
+        let unlisted = [10, 15, 20, 25, 30, 40, 50, 60, 75];
+        assert_eq!(bitrates_in(Some(&config), "av1"), unlisted);
+        assert_eq!(bitrates_in(None, "h265"), unlisted);
+        let webos_26 = json!({"videoCodecs": [{"name": "H.265", "maxWidth": 4096, "maxHeight": 2176, "maxFrameRate": 60, "maxBitRate": 150}]});
+        assert_eq!(bitrates_in(Some(&webos_26), "h265"), BITRATES);
     }
 
     #[test]
@@ -446,7 +447,7 @@ mod tests {
 
     #[test]
     fn steps_stop_at_the_ends() {
-        assert_eq!(step(&BITRATES, 75, true), 75);
+        assert_eq!(step(&BITRATES, 100, true), 100);
         assert_eq!(step(&BITRATES, 10, false), 10);
         assert_eq!(step(&BITRATES, 20, true), 25);
     }
