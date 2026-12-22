@@ -1,9 +1,10 @@
 //! Controller vibration, for the evdev controllers of [`crate::evdev`].
 //!
 //! A controller vibrates when its kernel driver offers force feedback (`FF_RUMBLE`): xpad for Xbox
-//! controllers on USB, and on newer TVs (webOS 26) also hid-microsoft and hid-playstation for controllers
-//! over Bluetooth. On older ones (webOS 4) the Bluetooth stack runs in user space and passes no
-//! rumble on (see docs/TECHNICAL-NOTES.md).
+//! controllers on USB, and on newer TVs (webOS 26) also hid-playstation for PlayStation controllers
+//! over Bluetooth. An offer is no promise: on webOS 26 hid-microsoft takes every write for an Xbox
+//! controller over Bluetooth and the controller never moves. On older TVs (webOS 4) the Bluetooth
+//! stack runs in user space and passes no rumble on (see docs/TECHNICAL-NOTES.md).
 //!
 //! The game says how strong each motor is and for how long; a write goes out only when the
 //! strength changes, and never sooner than [`MIN_GAP`] after the last one to the same controller,
@@ -47,7 +48,12 @@ pub enum Command {
     Hold(bool),
     /// Writes to the log what each controller was asked for since the last report.
     Report,
+    /// Both motors of every controller for [`TEST_FOR`], held or not: Settings' vibration test.
+    Test,
 }
+
+/// How long the vibration test runs.
+pub const TEST_FOR: Duration = Duration::from_millis(600);
 
 /// How long a requested vibration runs: never zero, never past [`LONGEST`].
 pub fn lasting(duration: Duration) -> Duration {
@@ -61,7 +67,7 @@ pub(crate) mod linux {
     use std::sync::mpsc::{Receiver, RecvTimeoutError};
     use std::time::{Duration, Instant};
 
-    use super::{Command, LOGGED_CHANGES, MIN_GAP, RETRY_AFTER, STOP_AGAIN, lasting};
+    use super::{Command, LOGGED_CHANGES, MIN_GAP, RETRY_AFTER, STOP_AGAIN, TEST_FOR, lasting};
 
     const EV_FF: u16 = 0x15;
     const FF_RUMBLE: u16 = 0x50;
@@ -109,6 +115,8 @@ pub(crate) mod linux {
         failures: u32,
         on_since: Option<Instant>,
         longest_on: Duration,
+        /// The strongest each motor was asked to run, 0 to 65535.
+        peak: (u16, u16),
     }
 
     struct Motor {
@@ -279,13 +287,15 @@ pub(crate) mod linux {
             let longest = tally.on_since.map_or(tally.longest_on, |since| tally.longest_on.max(now - since));
             if tally.asked + tally.held_back + tally.failures > 0 {
                 eprintln!(
-                    "rumble: controller {id}: {} asked, {} held back, {} written, stop sent again {} times, longest on {} ms, {} failed",
+                    "rumble: controller {id}: {} asked, {} held back, {} written, stop sent again {} times, longest on {} ms, {} failed, strongest asked {}% strong {}% weak",
                     tally.asked,
                     tally.held_back,
                     tally.writes,
                     tally.stopped_again,
                     longest.as_millis(),
                     tally.failures,
+                    percent(tally.peak.0),
+                    percent(tally.peak.1),
                 );
             }
             if self.shown != Some((0, 0)) {
@@ -297,6 +307,10 @@ pub(crate) mod linux {
     /// Whether an evdev device's driver offers rumble.
     pub fn offers_rumble(ff_bits: &[u16]) -> bool {
         ff_bits.contains(&FF_RUMBLE)
+    }
+
+    fn percent(strength: u16) -> u32 {
+        (u32::from(strength) * 100 + 32767) / 65535
     }
 
     pub fn run(commands: &Receiver<Command>) {
@@ -319,6 +333,7 @@ pub(crate) mod linux {
                             motor.tally.held_back += 1;
                         } else {
                             motor.tally.asked += 1;
+                            motor.tally.peak = (motor.tally.peak.0.max(strong), motor.tally.peak.1.max(weak));
                             if (strong, weak) != motor.wanted && motor.tally.logged < LOGGED_CHANGES {
                                 motor.tally.logged += 1;
                                 eprintln!("rumble: controller {id} strong={strong} weak={weak} for {} ms", duration.as_millis());
@@ -340,6 +355,16 @@ pub(crate) mod linux {
                     let now = Instant::now();
                     for (id, motor) in &mut motors {
                         motor.report(*id, now);
+                    }
+                }
+                Ok(Command::Test) => {
+                    if motors.is_empty() {
+                        eprintln!("rumble: test, but no controller here offers vibration");
+                    }
+                    for (id, motor) in &mut motors {
+                        eprintln!("rumble: controller {id} test, both motors for {} ms", TEST_FOR.as_millis());
+                        motor.tally.asked += 1;
+                        motor.want((u16::MAX, u16::MAX), Some(Instant::now() + TEST_FOR));
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {}

@@ -259,6 +259,7 @@ pub struct App {
     notice: Option<(String, Instant)>,
     /// The stream menu asked to switch the mouse mode, which the input side owns.
     mouse_toggle: bool,
+    rumble_test: bool,
     mouse_mode: bool,
     /// Where to draw the mouse mode's pointer, in canvas units.
     pointer: Option<(f32, f32)>,
@@ -284,6 +285,8 @@ pub struct App {
     held: Option<Held>,
     /// Each connected controller's buttons, by its id.
     pad_glyphs: HashMap<i32, hints::Glyphs>,
+    /// Whether each connected controller's driver offers vibration.
+    pad_vibrates: HashMap<i32, bool>,
     /// The buttons of what was used last.
     used_glyphs: hints::Glyphs,
     clock: Instant,
@@ -338,6 +341,7 @@ impl App {
             keyboard: None,
             notice: None,
             mouse_toggle: false,
+            rumble_test: false,
             mouse_mode: false,
             pointer: None,
             releases: Vec::new(),
@@ -355,6 +359,7 @@ impl App {
             stick: (0, 0),
             held: None,
             pad_glyphs: HashMap::new(),
+            pad_vibrates: HashMap::new(),
             used_glyphs: hints::Glyphs::Remote,
             clock: Instant::now(),
             screenshot: None,
@@ -791,6 +796,11 @@ impl App {
         self.dirty = true;
     }
 
+    /// True once after the vibration test was chosen in Settings.
+    pub fn take_rumble_test(&mut self) -> bool {
+        std::mem::take(&mut self.rumble_test)
+    }
+
     pub fn take_mouse_toggle(&mut self) -> bool {
         std::mem::take(&mut self.mouse_toggle)
     }
@@ -944,7 +954,8 @@ impl App {
 
     /// A controller connected, with its layout in `gfn-input`: the hints show its buttons, as it
     /// is likely to be picked up next.
-    pub fn controller_connected(&mut self, id: i32, layout: &str) {
+    pub fn controller_connected(&mut self, id: i32, layout: &str, vibrates: bool) {
+        self.pad_vibrates.insert(id, vibrates);
         self.dirty = true;
         let glyphs = hints::Glyphs::of_layout(layout);
         self.pad_glyphs.insert(id, glyphs);
@@ -953,6 +964,7 @@ impl App {
 
     pub fn controller_disconnected(&mut self, id: i32) {
         self.pad_glyphs.remove(&id);
+        self.pad_vibrates.remove(&id);
         self.dirty = true;
     }
 
@@ -1829,6 +1841,7 @@ enum SettingRow {
     Launcher,
     TvGameMode,
     Vibration,
+    VibrationTest,
     Buttons,
     Diagnostics,
 }
@@ -1836,7 +1849,7 @@ enum SettingRow {
 impl SettingRow {
     /// Opens a window rather than changing a value.
     fn opens(self) -> bool {
-        matches!(self, Self::Diagnostics)
+        matches!(self, Self::Diagnostics | Self::VibrationTest)
     }
 
     fn label(self) -> &'static str {
@@ -1854,6 +1867,7 @@ impl SettingRow {
             Self::Launcher => tr!("Steam opens in", "Steam se abre en"),
             Self::TvGameMode => tr!("TV Game mode while playing", "Modo Juego de la TV al jugar"),
             Self::Vibration => tr!("Controller vibration", "Vibración del mando"),
+            Self::VibrationTest => tr!("Try the vibration", "Probar la vibración"),
             Self::Buttons => tr!("Buttons shown", "Botones en pantalla"),
         }
     }
@@ -1870,7 +1884,8 @@ impl SettingRow {
             Self::Player => tr!("Starfish is the TV's media player. NDL feeds the decoder directly and may respond faster, but plays only H.264 without HDR (choosing it selects H.264). Experimental.", "Starfish es el reproductor de la TV. NDL usa el decodificador directamente y puede responder más rápido, pero solo admite H.264 sin HDR (al elegirlo se selecciona H.264). Experimental."),
             Self::Region => tr!("The data centre to play from, kept for each provider. Automatic lets the service choose. Each region shows its ping from this TV.", "El centro de datos desde donde juegas, guardado por proveedor. En Automática elige el servicio. Cada región muestra su ping desde esta TV."),
             Self::Launcher => tr!("Big Picture can be used with a controller. Desktop is the normal Steam window, for a mouse and keyboard.", "Big Picture se maneja con un control. Escritorio es la ventana normal de Steam, para ratón y teclado."),
-            Self::Vibration => tr!("Lets games vibrate your controller. Works with controllers plugged in by USB cable.", "Deja que los juegos hagan vibrar tu mando. Funciona con mandos conectados por cable USB."),
+            Self::Vibration => tr!("Lets games vibrate your controller. Works with Xbox-type controllers on a USB cable and, on webOS 26, PlayStation-type ones over Bluetooth.", "Deja que los juegos hagan vibrar tu mando. Funciona con mandos tipo Xbox por cable USB y, en webOS 26, con los tipo PlayStation por Bluetooth."),
+            Self::VibrationTest => tr!("Both motors of each connected controller run for half a second.", "Los dos motores de cada mando conectado vibran medio segundo."),
             Self::Buttons => tr!("Which buttons the hints at the bottom of the screen show. Automatic follows the controller or remote you used last; choose one if your controller presents itself as another kind.", "Qué botones muestran las ayudas al pie de la pantalla. Automático sigue al mando o control que usaste por última vez; elige uno si tu mando se presenta como de otro tipo."),
             Self::TvGameMode => tr!("Less delay: the TV skips its picture processing while you play, in SDR and HDR. Your picture modes come back when the game ends.", "Menos retardo: la TV se salta su procesado de imagen mientras juegas, en SDR y en HDR. Tus modos de imagen vuelven al terminar el juego."),
         }
@@ -1901,7 +1916,7 @@ impl SettingsTab {
     fn rows(self) -> &'static [SettingRow] {
         match self {
             Self::Picture => &[SettingRow::Resolution, SettingRow::FrameRate, SettingRow::Bitrate, SettingRow::Codec, SettingRow::Hdr, SettingRow::Player],
-            Self::Play => &[SettingRow::Region, SettingRow::Launcher, SettingRow::TvGameMode, SettingRow::Vibration],
+            Self::Play => &[SettingRow::Region, SettingRow::Launcher, SettingRow::TvGameMode, SettingRow::Vibration, SettingRow::VibrationTest],
             Self::General => &[SettingRow::Language, SettingRow::Buttons, SettingRow::Diagnostics],
             Self::Account => &[],
         }
@@ -1930,6 +1945,20 @@ fn settings_tab_rect(index: usize) -> Rect {
 /// The row in slot `slot` of the section shown.
 fn settings_row_rect(slot: usize) -> Rect {
     Rect::new(MARGIN, SETTINGS_TOP + slot as f32 * SETTINGS_STEP, SETTINGS_W, SETTINGS_ROW_H)
+}
+
+/// Why the vibration test would do nothing, when no connected controller offers vibration.
+fn vibration_note(vibrates: impl Iterator<Item = bool>) -> Option<&'static str> {
+    let (mut connected, mut able) = (0, 0);
+    for vibrates in vibrates {
+        connected += 1;
+        able += usize::from(vibrates);
+    }
+    match (connected, able) {
+        (_, 1..) => None,
+        (0, _) => Some(tr!("No controller is connected.", "No hay ningún mando conectado.")),
+        _ => Some(tr!("This TV can't make the connected controller vibrate.", "Esta TV no puede hacer vibrar el mando conectado.")),
+    }
 }
 
 /// Where a row's value is centred and how far its ‹ and › stand from that centre, for a value this
@@ -2059,6 +2088,7 @@ impl App {
         let s = &self.stream_settings;
         match row {
             SettingRow::Diagnostics => tr!("Create a report", "Crear un informe").to_owned(),
+            SettingRow::VibrationTest => tr!("Vibrate now", "Vibrar ahora").to_owned(),
             SettingRow::Language => s.language.name().to_owned(),
             SettingRow::Buttons => {
                 let (_, english, spanish) = hints::CHOICES.iter().find(|(value, ..)| *value == s.buttons).unwrap_or(&hints::CHOICES[0]);
@@ -2101,7 +2131,7 @@ impl App {
         let before = self.stream_settings.clone();
         let s = &mut self.stream_settings;
         match row {
-            SettingRow::Diagnostics => return,
+            SettingRow::Diagnostics | SettingRow::VibrationTest => return,
             SettingRow::Language => {
                 s.language = next(&Language::ALL, s.language, forward, wrap);
                 lang::set(s.language);
@@ -2224,6 +2254,10 @@ impl App {
         };
         match (row, nav) {
             (SettingRow::Diagnostics, Nav::Select | Nav::Right) => return self.open_diagnostics(),
+            (SettingRow::VibrationTest, Nav::Select) => {
+                self.rumble_test = true;
+                return;
+            }
             (row, Nav::Left | Nav::Right) if row.opens() => return,
             _ => {}
         }
@@ -2250,6 +2284,7 @@ impl App {
         // Kept out of the launch scope, which the core matches by exact equality.
         let provider = self.provider.clone();
         let lowest_ping_note = self.lowest_ping_note();
+        let vibration_note = vibration_note(self.pad_vibrates.values().copied());
         let p = &mut self.painter;
         p.text(window, tr!("Settings", "Configuración"), MARGIN, 64.0, 48.0, TEXT, true, Align::Left);
         if !provider.is_empty() {
@@ -2320,6 +2355,9 @@ impl App {
         } else if !on_tabs {
             let row = rows[focus];
             let used = p.paragraph(window, row.help(), Rect::new(MARGIN, help_y, SETTINGS_W, 160.0), 28.0, DIM, Align::Left);
+            if row == SettingRow::VibrationTest && let Some(note) = vibration_note {
+                p.text(window, note, MARGIN, help_y + used + 24.0, 28.0, WARN, false, Align::Left);
+            }
             if !row.opens() && row != SettingRow::Language {
                 let mut note = tr!("Changes apply to the next game you start.", "Los cambios se aplican al próximo juego que inicies.").to_owned();
                 if row == SettingRow::Region && let Some(lowest) = &lowest_ping_note {
@@ -2522,6 +2560,14 @@ fn spinner(p: &mut Painter, window: &mut Window, cx: f32, cy: f32, t: f32) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_vibration_test_says_when_nothing_can_vibrate() {
+        assert!(vibration_note([].into_iter()).is_some());
+        assert!(vibration_note([false].into_iter()).is_some());
+        assert_ne!(vibration_note([].into_iter()), vibration_note([false].into_iter()));
+        assert_eq!(vibration_note([false, true].into_iter()), None);
+    }
 
     #[test]
     fn a_long_value_pushes_the_arrows_apart_instead_of_being_cut() {

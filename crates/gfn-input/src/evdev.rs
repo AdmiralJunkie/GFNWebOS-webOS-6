@@ -15,8 +15,9 @@ use crate::rumble::Command;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PadEvent {
-    /// `layout` is the button layout chosen for it: `xbox`, `sony` or `sony-generic`.
-    Added { id: i32, name: String, layout: &'static str },
+    /// `layout` is the button layout chosen for it: `xbox`, `sony` or `sony-generic`. `vibrates` is
+    /// whether its driver offers vibration.
+    Added { id: i32, name: String, layout: &'static str, vibrates: bool },
     Removed { id: i32 },
     /// `SDL_GameControllerButton` numbering. `at` is when the kernel took the event in.
     Button { id: i32, button: u8, pressed: bool, at: std::time::Instant },
@@ -72,6 +73,11 @@ impl Pads {
     /// Writes to the log what the controllers were asked to do since the last report.
     pub fn report_rumble(&self) {
         let _ = self.rumble.send(Command::Report);
+    }
+
+    /// Settings' vibration test: every controller that can vibrate does, briefly.
+    pub fn test_rumble(&self) {
+        let _ = self.rumble.send(Command::Test);
     }
 
     /// Takes the controllers from the TV's own input handling, or gives them back. The reader
@@ -372,10 +378,11 @@ mod linux {
                     }
                     match open(&node, next_id, grab) {
                         Some((pad, target)) => {
+                            let vibrates = target.is_some();
                             if let Some(target) = target {
                                 let _ = rumble.send(Command::Attach(pad.id, target));
                             }
-                            let _ = sender.send(PadEvent::Added { id: pad.id, name: device_name(pad.fd), layout: pad.layout.name });
+                            let _ = sender.send(PadEvent::Added { id: pad.id, name: device_name(pad.fd), layout: pad.layout.name, vibrates });
                             next_id += 1;
                             pads.push(pad);
                             wake();

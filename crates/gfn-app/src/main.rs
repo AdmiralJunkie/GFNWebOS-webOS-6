@@ -452,10 +452,10 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         while let Some(event) = held.take().or_else(|| pads.as_ref().and_then(|pads| pads.try_recv())) {
             match event {
-                PadEvent::Added { id, name, layout } => {
+                PadEvent::Added { id, name, layout, vibrates } => {
                     println!("controller connected: {name}");
                     input.controller_connected(id);
-                    app.controller_connected(id, layout);
+                    app.controller_connected(id, layout, vibrates);
                 }
                 PadEvent::Removed { id } => {
                     input.controller_disconnected(id);
@@ -504,6 +504,11 @@ fn run(args: &[String]) -> Result<(), String> {
         was_streaming = app.is_streaming();
         played |= was_streaming;
         controller_use.streaming(app.is_streaming());
+        if app.take_rumble_test() {
+            if let Some(pads) = &pads {
+                pads.test_rumble();
+            }
+        }
         if app.take_mouse_toggle() {
             input.set_mouse_mode(!input.mouse_mode());
         }
