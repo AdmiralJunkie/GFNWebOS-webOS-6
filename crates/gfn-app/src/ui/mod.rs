@@ -721,11 +721,37 @@ impl App {
                     return;
                 }
                 self.screen = Screen::Library;
+                let error = error.map(|message| self.slow_down_if_refused().unwrap_or(message));
                 self.menu = error.map(|message| {
                     Menu::problem(tr!("The session ended", "La sesión terminó"), &message, vec![("OK".into(), Action::CloseMenu)], Action::CloseMenu)
                 });
             }
         }
+    }
+
+    /// After a stream this TV refused at more than 60 fps above Full HD: puts the setting back at 60,
+    /// for good, and gives what to tell the user.
+    fn slow_down_if_refused(&mut self) -> Option<String> {
+        if !gfn_sink::fast_1440p_refused() || self.stream_settings.fps <= 60 {
+            return None;
+        }
+        self.stream_settings.fit_to_decoder();
+        if self.stream_settings.fps > 60 {
+            return None; // another size, which this TV does play faster
+        }
+        let mut saved = self.load_settings();
+        saved.resolution = self.stream_settings.resolution.clone();
+        saved.fps = self.stream_settings.fps;
+        if let Err(error) = saved.save(&self.account_settings_path()) {
+            eprintln!("saving settings: {error}");
+        }
+        Some(
+            tr!(
+                "Your TV couldn't play 1440p at 120 fps, so Settings is now at 60 fps. Open the game again.",
+                "Tu TV no pudo reproducir 1440p a 120 fps, así que Configuración quedó en 60 fps. Abre el juego de nuevo."
+            )
+            .into(),
+        )
     }
 
     fn open_stream_menu(&mut self, input: &mut InputCapture) {
@@ -2123,7 +2149,7 @@ impl App {
 
         let help_y = below + 36.0;
         if tab == SettingsTab::Account {
-            p.paragraph(window, tr!("Settings only offer the picture sizes and frame rates your membership includes.", "Ajustes solo ofrece los tamaños de imagen y cuadros por segundo que incluye tu membresía."), Rect::new(MARGIN, help_y, SETTINGS_W, 120.0), 28.0, DIM, Align::Left);
+            p.paragraph(window, tr!("Settings only offer the picture sizes and frame rates your membership includes.", "Configuración solo ofrece los tamaños de imagen y cuadros por segundo que incluye tu membresía."), Rect::new(MARGIN, help_y, SETTINGS_W, 120.0), 28.0, DIM, Align::Left);
         } else if !on_tabs {
             let row = rows[focus];
             let used = p.paragraph(window, row.help(), Rect::new(MARGIN, help_y, SETTINGS_W, 160.0), 28.0, DIM, Align::Left);

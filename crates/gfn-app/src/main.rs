@@ -228,8 +228,9 @@ fn main() {
 }
 
 /// Reads the TV's `sdkVersion` (4.10.0 on webOS 4.10, 8.x on webOS 23) and passes its major
-/// number to the video pipeline. Without it the pipeline goes by the video plane it finds.
-fn tell_the_webos_version() {
+/// number to the video pipeline, and to `file` for the next runs. Without it the pipeline goes by
+/// the video plane it finds.
+fn tell_the_webos_version(file: &std::path::Path) {
     let keys = serde_json::json!({"keys": ["sdkVersion"]});
     match gfn_luna::request("luna://com.webos.service.tv.systemproperty/getSystemInfo", &keys, std::time::Duration::from_secs(5)) {
         Ok(info) => {
@@ -238,6 +239,13 @@ fn tell_the_webos_version() {
                 Some(major) => {
                     println!("webOS: sdk {version}, callbacks in webOS {} numbering", if major >= 5 { 5 } else { 4 });
                     gfn_starfish::set_webos_major(major);
+                    gfn_sink::set_fast_1440p(settings::plays_1440p_as_4k(major));
+                    let known = std::fs::read_to_string(file).unwrap_or_default();
+                    if known != major.to_string()
+                        && let Err(error) = std::fs::write(file, major.to_string())
+                    {
+                        eprintln!("{}: {error}", file.display());
+                    }
                 }
                 None => eprintln!("webOS: no version in sdkVersion {version:?}"),
             }
@@ -258,6 +266,11 @@ fn run(args: &[String]) -> Result<(), String> {
     // Whether an earlier run saw this TV report the pictures it shows (gfn_sink::reports_shown).
     let reports_shown = config.data_dir.join("reports-shown-pictures");
     gfn_sink::set_reports_shown(reports_shown.exists());
+    // The webOS an earlier run found: the settings are read before the TV says it.
+    let webos_file = config.data_dir.join("webos-major");
+    if let Some(major) = std::fs::read_to_string(&webos_file).ok().and_then(|text| text.trim().parse().ok()) {
+        gfn_sink::set_fast_1440p(settings::plays_1440p_as_4k(major));
+    }
     settings::remember_data_dir(&config.data_dir);
     if TV && let Some(file) = settings::picture_modes_file() {
         gfn_luna::picture::restore_left_over(&file);
@@ -267,7 +280,7 @@ fn run(args: &[String]) -> Result<(), String> {
     }
     if TV {
         // Which webOS, for how the video pipeline numbers its callbacks; long before a stream.
-        std::thread::spawn(tell_the_webos_version);
+        std::thread::spawn(move || tell_the_webos_version(&webos_file));
     }
     if TV {
         println!("decodes AV1: {}", settings::tv_decodes_av1());

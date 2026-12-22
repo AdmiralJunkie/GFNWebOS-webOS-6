@@ -25,6 +25,8 @@ pub struct LoadPayload {
     /// "seamlessly": it freezes the picture for the change and, with WEBRTC contents, never lets
     /// it go, while it goes on reporting frames as shown.
     pub adaptive: bool,
+    /// The largest picture declared with `adaptive`, when not the stream's own size and rate.
+    pub envelope: Option<(u32, u32, u32)>,
     /// Ceiling of the pipeline's appsrc video queue in bytes; everything queued there is delay.
     pub video_buffer_max: u32,
 }
@@ -61,6 +63,7 @@ impl LoadPayload {
             corrupted_frame_info: false,
             contents_type: "WEBRTC",
             adaptive: false,
+            envelope: None,
             video_buffer_max: 1024 * 1024,
         }
     }
@@ -69,9 +72,10 @@ impl LoadPayload {
         let corrupted = if self.corrupted_frame_info { r#""streamQualityInfoCorruptedFrame":true,"# } else { "" };
         let window = window_id.map_or(String::new(), |id| format!(r#","windowId":"{}""#, escape(id)));
         let adaptive = if self.adaptive {
+            let (width, height, fps) = self.envelope.unwrap_or((self.width, self.height, self.fps));
             format!(
                 r#","adaptiveStreaming":{{"audioOnly":false,"maxWidth":{},"maxHeight":{},"maxFrameRate":{}}}"#,
-                self.width, self.height, self.fps
+                width, height, fps
             )
         } else {
             String::new()

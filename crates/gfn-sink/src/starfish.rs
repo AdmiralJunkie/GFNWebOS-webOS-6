@@ -35,6 +35,8 @@ struct StarfishDecoder {
     codec: VideoCodec,
     /// The player can change the size of the picture.
     adaptive: bool,
+    /// Declared as another picture than its own ([`crate::declared_picture`]).
+    borrowed: bool,
     pacer: Pacer,
     last_index: Option<u32>,
     /// Frames taken since one was last shown.
@@ -79,6 +81,9 @@ impl StarfishDecoder {
             if crate::reports_shown() && self.unshown == NEVER_SHOWN_SECONDS * self.fps {
                 self.report_stopped();
                 let error = format!("the TV showed no picture in {NEVER_SHOWN_SECONDS} s");
+                if self.borrowed {
+                    crate::refuse_fast_1440p(&error);
+                }
                 return Err(error);
             }
             return Ok(Decoded::Accepted);
@@ -287,6 +292,9 @@ impl VideoDecoder for StarfishDecoder {
             crate::set_picture_stats(Some(stats));
         }
         if let Some(error) = pipeline_error {
+            if self.borrowed && self.presented == 0 {
+                crate::refuse_fast_1440p(&error);
+            }
             return Err(error);
         }
         if !restart && self.tuning.1.elapsed() >= Duration::from_secs(1) {
@@ -327,17 +335,30 @@ pub fn decoder_factory(app_id: String, display: Rect) -> Arc<DecoderFactory> {
         };
         let mut payload = LoadPayload::live(codec, config.width, config.height, config.fps);
         payload.adaptive = needs_envelope(config.width, config.height, config.fps);
+        if crate::fast_1440p() {
+            payload.envelope = crate::declared_picture(codec == VideoCodec::H265, config.width, config.height, config.fps);
+        }
+        if let Some((width, height, fps)) = payload.envelope {
+            eprintln!("starfish: {}x{} at {} fps declared as {width}x{height} at {fps} fps", config.width, config.height, config.fps);
+        }
+        let borrowed = payload.envelope.is_some();
         let payload = tuned(payload);
         let adaptive = payload.adaptive;
         let video = StarfishVideo::open(OpenConfig {
             app_id: app_id.clone(),
             payload,
             display,
+        })
+        .inspect_err(|error| {
+            if borrowed {
+                crate::refuse_fast_1440p(error);
+            }
         })?;
         Ok(Box::new(StarfishDecoder {
             video,
             codec,
             adaptive,
+            borrowed,
             pacer: Pacer::new(config.fps),
             last_index: None,
             unshown: 0,
