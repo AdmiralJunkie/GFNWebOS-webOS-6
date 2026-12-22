@@ -347,6 +347,8 @@ fn run(args: &[String]) -> Result<(), String> {
     // Whether the controllers may vibrate now, as last told to them.
     let mut rumble_allowed = false;
     let mut was_streaming = false;
+    // Whether a game was streamed in this run, which gave the window a video plane.
+    let mut played = false;
 
     while !app.should_exit() {
         if quit.load(Ordering::Relaxed) {
@@ -373,6 +375,8 @@ fn run(args: &[String]) -> Result<(), String> {
         while let Some(event) = next {
             match event {
                 Some(InputEvent::Quit) => {
+                    // The TV closes apps too, one in the background when memory runs short.
+                    println!("quit: the app was asked to close{}", if backgrounded { " while off screen" } else { "" });
                     quit.store(true, Ordering::Relaxed);
                     app.request_quit();
                 }
@@ -466,6 +470,7 @@ fn run(args: &[String]) -> Result<(), String> {
             }
         }
         was_streaming = app.is_streaming();
+        played |= was_streaming;
         controller_use.streaming(app.is_streaming());
         if app.take_mouse_toggle() {
             input.set_mouse_mode(!input.mouse_mode());
@@ -477,6 +482,11 @@ fn run(args: &[String]) -> Result<(), String> {
             app.show_mouse(input.mouse_mode(), input.mouse_position(1920, 1080));
         }
         app.poll_keyboard(&window);
+        // Off screen the window, its pointer and its video plane are left alone: on a webOS 23 TV
+        // the app died touching them there. Back on screen it draws again (Foreground above).
+        if backgrounded {
+            continue;
+        }
         let wanted = if app.stream_has_input() { input.pointer() } else { Pointer::Free };
         if wanted != pointer {
             apply_pointer(&mut window, &mut cursors, &mut input, wanted);
@@ -491,6 +501,16 @@ fn run(args: &[String]) -> Result<(), String> {
             app.mark_dirty();
         }
         app.render(&mut window, video, input.is_captured());
+    }
+    if TV && (backgrounded || played) {
+        // The seat is given back and the picture mode restored by now. Taking the window down
+        // crashed inside the TV's own libraries: on webOS 23 when closed off screen, on webOS 26
+        // when closed over a game. So neither the window nor what they run at exit is touched: the
+        // kernel closes the rest, and the core ends when its input does.
+        println!("quit: closing without taking the window down");
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        // SAFETY: ends the process at once; nothing runs after it.
+        unsafe { libc::_exit(0) };
     }
     Ok(())
 }
