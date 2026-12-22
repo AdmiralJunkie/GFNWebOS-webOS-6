@@ -112,6 +112,21 @@ fn backgrounded() -> bool {
     BACKGROUNDED.load(Ordering::Relaxed)
 }
 
+/// Whether this TV's video pipeline has ever said that it showed a picture. Until it has, a new
+/// decoder that shows nothing can't be told from a TV whose pipeline doesn't say so (as webOS 5
+/// and newer seemed before the app read their numbering), and it is not given up on.
+static REPORTS_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// From the app's data directory as it starts: an earlier run saw pictures reported.
+pub fn set_reports_shown(reports: bool) {
+    REPORTS_SHOWN.store(reports, Ordering::Relaxed);
+}
+
+/// To remember for the next runs.
+pub fn reports_shown() -> bool {
+    REPORTS_SHOWN.load(Ordering::Relaxed)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decoded {
     Accepted,

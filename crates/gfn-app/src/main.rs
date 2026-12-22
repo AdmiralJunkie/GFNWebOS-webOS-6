@@ -255,6 +255,9 @@ fn run(args: &[String]) -> Result<(), String> {
     let config = config(args)?;
     println!("gfn-webos {} {} {}", release::VERSION, release::COMMIT, release::COMMIT_DATE);
     println!("data directory: {}", config.data_dir.display());
+    // Whether an earlier run saw this TV report the pictures it shows (gfn_sink::reports_shown).
+    let reports_shown = config.data_dir.join("reports-shown-pictures");
+    gfn_sink::set_reports_shown(reports_shown.exists());
     settings::remember_data_dir(&config.data_dir);
     if TV && let Some(file) = settings::picture_modes_file() {
         gfn_luna::picture::restore_left_over(&file);
@@ -467,6 +470,11 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             if was_streaming && !app.is_streaming() {
                 pads.report_rumble();
+            }
+        }
+        if was_streaming && !app.is_streaming() && gfn_sink::reports_shown() && !reports_shown.exists() {
+            if let Err(error) = std::fs::write(&reports_shown, "") {
+                eprintln!("{}: {error}", reports_shown.display());
             }
         }
         was_streaming = app.is_streaming();

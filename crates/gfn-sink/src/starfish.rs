@@ -57,6 +57,9 @@ struct StarfishDecoder {
     tuning: (Option<std::time::SystemTime>, Instant),
 }
 
+/// How long a fresh decoder may take frames without showing one before it is given up on.
+const NEVER_SHOWN_SECONDS: u32 = 5;
+
 /// The pipeline's callback for a change between HDR (num 1) and SDR (num 0). It also comes once
 /// right after Load, with the picture the stream starts with.
 const CB_HDR: i32 = 42;
@@ -68,7 +71,19 @@ impl StarfishDecoder {
     fn check_shown(&mut self) -> Result<Decoded, String> {
         // A shown frame is reported every fifth of a second.
         let (ask, give_up) = (self.fps * 2 / 5, self.fps * 3 / 2);
-        if self.presented == 0 || self.unshown < ask {
+        if self.presented == 0 {
+            // A stream the TV takes but can't show (4K H.264 on an LG OLED with webOS 6) would
+            // leave "Starting the stream" up for good with the sound playing. The first picture
+            // can take a moment, so a fresh decoder gets longer, and only on a TV known to report
+            // the pictures it shows.
+            if crate::reports_shown() && self.unshown == NEVER_SHOWN_SECONDS * self.fps {
+                self.report_stopped();
+                let error = format!("the TV showed no picture in {NEVER_SHOWN_SECONDS} s");
+                return Err(error);
+            }
+            return Ok(Decoded::Accepted);
+        }
+        if self.unshown < ask {
             return Ok(Decoded::Accepted);
         }
         if self.unshown == ask {
@@ -224,6 +239,9 @@ impl VideoDecoder for StarfishDecoder {
         for event in self.video.events().try_iter() {
             match event {
                 Event::FrameReady { pts } => {
+                    if self.presented == 0 {
+                        crate::set_reports_shown(true);
+                    }
                     self.presented += 1;
                     self.unshown = 0;
                     let now = i64::try_from(self.opened.elapsed().as_nanos()).unwrap_or(i64::MAX);

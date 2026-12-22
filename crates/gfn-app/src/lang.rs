@@ -84,7 +84,7 @@ pub(crate) use {tr, trf};
 /// What went wrong and what to do about it, in a sentence. The error itself goes to the log, and
 /// [`problem_code`] to a corner of the window.
 pub fn problem(message: &str) -> &'static str {
-    const CAUSES: [(&[&str], &str, &str); 11] = [
+    const CAUSES: [(&[&str], &str, &str); 12] = [
         (&["sign-in was cancelled"], "The sign-in was cancelled.", "Se canceló el inicio de sesión."),
         (&["sign-in ended"], "The sign-in wasn't completed.", "El inicio de sesión no se completó."),
         (
@@ -101,6 +101,11 @@ pub fn problem(message: &str) -> &'static str {
         (&["timed out", "timeout"], "GeForce NOW took too long to answer.", "GeForce NOW tardó demasiado en responder."),
         (&["unauthorized", "expired"], "Your sign-in has expired or wasn't accepted.", "Tu inicio de sesión venció o no fue aceptado."),
         (&["nvst", "stream engine", "rtsp"], "The connection to the game was lost.", "Se perdió la conexión con el juego."),
+        (
+            &["showed no picture"],
+            "The TV couldn't show this stream. In Settings, Picture, choose H.265 or a lower resolution.",
+            "La TV no pudo mostrar esta transmisión. En Configuración, Imagen, elige H.265 o una resolución más baja.",
+        ),
         (&["decoder", "keyframe", "video"], "The TV stopped showing the video.", "La TV dejó de mostrar el video."),
         (
             &["request failed", "network", "dns", "error sending", "discovery failed", "fetch failed"],
@@ -209,6 +214,13 @@ mod tests {
             )
         );
         assert_eq!(problem("Session polling failed (410 Gone): SESSION_TERMINATED"), tr!("GeForce NOW closed the session.", "GeForce NOW cerró la sesión."));
+        assert_eq!(
+            problem("video decoder error (H264): the TV showed no picture in 5 s; 3 decoders failed in a row"),
+            tr!(
+                "The TV couldn't show this stream. In Settings, Picture, choose H.265 or a lower resolution.",
+                "La TV no pudo mostrar esta transmisión. En Configuración, Imagen, elige H.265 o una resolución más baja."
+            )
+        );
         assert_eq!(problem("???"), tr!("Something unexpected happened.", "Pasó algo inesperado."));
         assert_eq!(problem_code("catalog.library.list: network_error: Catalog query failed: error sending request"), "network_error");
         assert_eq!(problem_code("catalog.library.list: request timed out"), "catalog.library.list: request timed out");
