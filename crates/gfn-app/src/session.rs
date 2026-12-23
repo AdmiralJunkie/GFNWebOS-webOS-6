@@ -278,6 +278,7 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
     };
     // Times the seat was asked for since a stream last held.
     let mut asked = 0;
+    let mut server_closed = false;
     let outcome = loop {
         send(Progress::Status(tr!("Connecting", "Conectando").into()));
         let prepared = call("streamer.prepare", json!({"session": ready_session, "runtimeCapabilities": capabilities}), 15)?;
@@ -289,6 +290,10 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
                 send(Progress::Started);
                 match pump_engine(&engine_events, quit, send, &mut || seat.closed()) {
                     Stream::Over(outcome) => break outcome,
+                    Stream::Closed => {
+                        server_closed = true;
+                        break Ok(());
+                    }
                     Stream::Lost(error) => error,
                 }
             }
@@ -312,7 +317,12 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
     // While the picture is still on screen: the TV takes an HDR mode only then.
     drop(hdr_game_mode);
     let _ = engine_call(&mut engine, json!({"type": "stop", "reason": "user"}));
-    let stopped = seat.stop();
+    let mut stopped = seat.stop();
+    if server_closed && let Err(error) = std::mem::replace(&mut stopped, Ok(())) {
+        // Asked all the same, so that the core forgets the session and nothing is left running; the
+        // service having released it already is no error.
+        eprintln!("releasing the closed session: {error}");
+    }
     let _ = engine.handle(command(json!({"type": "shutdown"}))?);
     outcome.and(stopped)
 }
@@ -547,6 +557,8 @@ fn is_over(error: &str) -> bool {
 
 enum Stream {
     Over(Result<(), String>),
+    /// The server said that it closed the session, as it does when the player quits the game.
+    Closed,
     /// Nothing arrives from the server any more, though nobody ended the session.
     Lost(String),
 }
@@ -572,6 +584,7 @@ fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, send: &Report<'_>, c
     let mut logged = Instant::now();
     // When the last frame came or the service was last asked; None until the first frame.
     let mut heard: Option<Instant> = None;
+    let mut shown = false;
     loop {
         if quit.load(Ordering::Relaxed) {
             return Stream::Over(Ok(()));
@@ -587,7 +600,13 @@ fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, send: &Report<'_>, c
         match event["type"].as_str().unwrap_or("") {
             "status" => {
                 if event["event"] == "first-frame" {
+                    shown = true;
                     send(Progress::FirstFrame);
+                }
+                // Before any picture this is a game that failed to start, which has its own message.
+                if event["event"] == "server-closed" && shown {
+                    eprintln!("the server closed the session");
+                    return Stream::Closed;
                 }
                 if event["status"] == "stopped" {
                     return Stream::Over(Ok(()));
@@ -788,6 +807,21 @@ mod tests {
         feed.join().unwrap();
         assert!(matches!(outcome, Stream::Over(Ok(()))));
         assert_eq!(asked, 2, "asked again after a no");
+    }
+
+    #[test]
+    fn a_stream_ends_at_once_when_the_server_closes_it_after_a_picture() {
+        let notice = json!({"type": "status", "event": "server-closed"});
+        let picture = json!({"type": "status", "event": "first-frame"});
+        for (events, closed) in [(vec![picture, notice.clone()], true), (vec![notice], false)] {
+            let (sender, received) = channel();
+            for event in events {
+                sender.send(event).unwrap();
+            }
+            drop(sender);
+            let outcome = pump_engine(&received, &AtomicBool::new(false), &|_| {}, &mut || panic!("nothing to ask"));
+            assert_eq!(matches!(outcome, Stream::Closed), closed);
+        }
     }
 
     #[test]

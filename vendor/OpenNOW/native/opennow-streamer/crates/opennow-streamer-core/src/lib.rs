@@ -2195,6 +2195,13 @@ fn forward_nvst_event<R: NvstSessionResources>(
             let _ = output.send(event("input-unavailable", json!({ "reason": reason })));
             false
         }
+        NvstReceiveEvent::ServerClosed => {
+            let _ = output.send(event(
+                "status",
+                json!({ "event": "server-closed", "message": "The server closed the session" }),
+            ));
+            false
+        }
         NvstReceiveEvent::Cursor(bytes) => {
             resources.apply_cursor(bytes);
             false
