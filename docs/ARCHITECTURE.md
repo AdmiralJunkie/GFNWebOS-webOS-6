@@ -17,7 +17,7 @@ itself comes from [OpenNOW](https://github.com/OpenCloudGaming/OpenNOW).
                                       │
                                       ▼ access units, Opus packets
                                   gfn-sink ──► gfn-starfish ──► native/starfish.c ──► TV decoder
-                                      └──────► NDL (optional, H.264)
+                                      └──────► NDL (all codecs on webOS 5+, H.264 before)
 ```
 
 ## Crates

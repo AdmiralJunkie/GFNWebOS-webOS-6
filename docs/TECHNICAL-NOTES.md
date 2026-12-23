@@ -15,6 +15,8 @@ and by comparing screen captures.
 - [4K and 120 fps](#4k-and-120-fps)
 - [Wi-Fi](#wi-fi)
 - [Lost packets](#lost-packets)
+- [NDL on webOS 5 and later](#ndl-on-webos-5-and-later)
+- [A game that was quit](#a-game-that-was-quit)
 - [Losing the connection](#losing-the-connection)
 - [Leaving the app](#leaving-the-app)
 - [Xbox controllers over Bluetooth](#xbox-controllers-over-bluetooth)
@@ -398,6 +400,33 @@ takes it from `vqos[0].bllFec.minRequiredFecPackets` and `repairMinPercent`, eve
 The app asks for 15%, and for at least 6 packets with each frame from about 26 Mbps at 60 fps, fewer
 below that. Of 99 recorded losses, 47 were of up to 6 packets and 21 of up to 2. With 6 packets
 dropped on purpose every 2.5 s, 14 of 15 bursts went by without a pause. It costs about 10% more data.
+
+## NDL on webOS 5 and later
+
+NDL DirectMedia has two interfaces. The first (`NDL_DirectVideo*`) plays H.264 only, and an OLED48A16LA
+(webOS 6.6) no longer has it. The second (`NDL_DirectMediaLoad`, webOS 5 and later) takes H.264, H.265 and
+AV1. `crates/gfn-sink/src/ndl.rs` looks for both, prefers the second and falls back to Starfish.
+
+- **Delay.** NDL shows a frame when the decoder has it, without the pipeline Starfish keeps in between. At
+  4K60 the player holds 0 or 1 frames. It has no callback per frame shown, so the display lag in the log is
+  an estimate from that (frames held, times a frame's length), not to be compared with Starfish's.
+- **HDR** is told apart by the stream's header (H.265 Main 10) and announced with
+  `NDL_DirectVideoSetHDRInfo`. NVIDIA's keyframes carried no mastering metadata in any session logged, so
+  the app states BT.2020 and 1000 nits.
+- **Smoothing.** With nothing held back, a frame that Wi-Fi delivers late shows as a stutter. The pacer plays
+  each frame one or two frame lengths after the earliest arrival its sender timestamp allows. With one, 0.6
+  to 1.3% of frames still came too late at 4K60, most of them in busy scenes.
+- **Choppy in one game only** was the game's own frame generation, twice: the server sent 60 frames a second
+  and none was lost. `repeats=` in the log estimates the frames that only repeat the one before.
+- **4K at 120 fps** is refused by nothing but too much for the decoder: with a 60 Hz panel it logged
+  about 1,700 errors in 75 s and looked far worse. It isn't offered.
+
+## A game that was quit
+
+When the player quits a game, the server sends control message `0x0109` with the reason `0x80030023`
+(Moonlight's `NVST_DISCONN_SERVER_TERMINATED_CLOSED`) and the pictures stop. The app ends the stream on that
+message. Should it not come, 2.5 seconds without a picture make the app ask the service whether the session
+is over. Before this it took the silence for a lost connection.
 
 ## Losing the connection
 

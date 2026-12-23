@@ -56,6 +56,28 @@ Todo lo nuevo del GFNwebOS original hasta su versión 1.4.3.
 - La vibración para cuando debe y llega al motor correcto en los mandos tipo PlayStation.
 - Un botón ya no queda presionado cuando el mando pierde eventos.
 
+## [1.4.5] - 2026-12-23
+
+### English
+
+#### Added
+- The NDL video player on webOS 5 and later, with H.264, H.265, AV1 and HDR. It shows each picture almost as soon as it arrives: 4K on an LG OLED A1 responds noticeably faster than with Starfish. New installs use it; otherwise choose it in Settings, Picture, Video player.
+- Frame smoothing for NDL: "Smoothed ×1" holds each picture back by one frame (17 ms at 60 fps) and "Smoothed ×2" by two, to hide the ones Wi-Fi delivers late.
+- Quitting a game closes the stream and returns to the game's page, instead of trying to reconnect.
+
+#### Changed
+- The diagnostics log estimates how many frames repeat the one before, to tell a game's own stutter from the stream's.
+
+### Español
+
+#### Novedades
+- El reproductor de video NDL en webOS 5 y posteriores, con H.264, H.265, AV1 y HDR. Muestra cada imagen casi al llegar: el 4K en una LG OLED A1 responde bastante más rápido que con Starfish. Las instalaciones nuevas lo usan; en las demás se elige en Configuración, Imagen, Reproductor de video.
+- Suavizado de cuadros para NDL: «Suavizado ×1» retiene cada imagen un cuadro (17 ms a 60 fps) y «Suavizado ×2» dos, para ocultar las que el Wi-Fi entrega tarde.
+- Al salir de un juego se cierra la transmisión y se vuelve a la ficha del juego, en lugar de intentar reconectar.
+
+#### Cambios
+- El registro de diagnóstico estima cuántos cuadros repiten el anterior, para distinguir los tirones del propio juego de los de la transmisión.
+
 ## [1.4.4] - 2026-12-19
 
 ### English
@@ -336,9 +358,10 @@ La primera versión de GFNwebOS.
 - Tirones cada medio segundo por Wi-Fi: la búsqueda de Wi-Fi Direct se pausa durante el juego.
 - Tiempos de cuadro parejos para el decodificador cuando los cuadros llegan desiguales por Wi-Fi.
 
-[Unreleased]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.4...HEAD
-[1.4.4]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.3...v1.4.4
-[1.4.3]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.2...v1.4.3
+[Unreleased]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.5...HEAD
+[1.4.5]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.2...v1.4.5
+[1.4.4]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/96c3417...8c1f2fc
+[1.4.3]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.2...96c3417
 [1.4.2]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/101162c...v1.4.1
 [1.4.0]: https://github.com/Maurxp/GFNwebOS/compare/v1.3.0...v1.4.0

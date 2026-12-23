@@ -117,7 +117,8 @@ ejemplo. Los nombres y carátulas de los juegos pertenecen a sus dueños; ver el
 
 ### Streaming
 - Decodificación por hardware con **Starfish**: H.264, H.265, AV1 (en televisores que lo admiten) y
-  **HDR10**. El reproductor NDL opcional reproduce H.264 y vuelve a Starfish si falla.
+  **HDR10**. En webOS 5 y posteriores el reproductor **NDL** los reproduce todos con menos
+  retraso, con suavizado de cuadros opcional; en TVs anteriores reproduce H.264. Si falla, vuelve a Starfish.
 - Ajustes para baja latencia: contenido `WEBRTC`, marcas de tiempo en una cuadrícula pareja, un búfer
   pequeño, la búsqueda de Wi-Fi Direct en pausa durante el juego, el video descifrado con las
   instrucciones AES del procesador de la TV, NVIDIA Reflex en cualquier tasa de cuadros y el modo de
