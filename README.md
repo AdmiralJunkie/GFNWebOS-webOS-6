@@ -116,7 +116,8 @@ with sample data. Game names and artwork belong to their owners, see the
 
 ### Streaming
 - Hardware decoding through **Starfish**: H.264, H.265, AV1 (on TVs that list it) and **HDR10**.
-  The optional NDL player plays H.264 and falls back to Starfish.
+  On webOS 5 and later the **NDL** player plays all of them with less delay, with optional frame
+  smoothing; on older TVs it plays H.264. It falls back to Starfish.
 - Low-latency tuning: `WEBRTC` contents, arrival-time timestamps on an even frame grid, a small
   source buffer, Wi-Fi Direct scanning paused during a stream, the video decrypted by the TV
   processor's own AES instructions, NVIDIA Reflex at every frame rate, and the TV's **Game** picture
