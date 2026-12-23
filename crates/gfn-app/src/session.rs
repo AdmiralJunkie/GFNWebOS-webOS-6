@@ -698,6 +698,7 @@ fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, background: &AtomicB
     let mut logged = Instant::now();
     let mut quiet = Quiet::default();
     let mut away_since: Option<Instant> = None;
+    let mut shown = false;
     loop {
         if quit.load(Ordering::Relaxed) {
             return Stream::Over(Ok(()));
@@ -720,7 +721,14 @@ fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, background: &AtomicB
         match event["type"].as_str().unwrap_or("") {
             "status" => {
                 if event["event"] == "first-frame" {
+                    shown = true;
                     send(Progress::FirstFrame);
+                }
+                // The server says so itself, which saves waiting for the pictures to stay away. The service
+                // knows why, and may lag behind. Before any picture this is a game that failed to start.
+                if event["event"] == "server-closed" && shown {
+                    eprintln!("the server closed the session");
+                    return Stream::SessionOver(ended().unwrap_or(Ok(())));
                 }
                 if event["status"] == "stopped" {
                     return Stream::Over(Ok(()));
@@ -968,6 +976,25 @@ mod tests {
             assert!(outcome.is_err());
             assert_eq!(claims, 1);
         }
+    }
+
+    #[test]
+    fn a_stream_ends_at_once_when_the_server_closes_it_after_a_picture() {
+        let notice = json!({"type": "status", "event": "server-closed"});
+        let picture = json!({"type": "status", "event": "first-frame"});
+        let follow = |events: &[&Value], service: Option<Result<(), String>>| {
+            let (sender, received) = channel();
+            for event in events {
+                sender.send((*event).clone()).unwrap();
+            }
+            drop(sender);
+            pump_engine(&received, &AtomicBool::new(false), &AtomicBool::new(false), &|_| {}, &|| service.clone())
+        };
+        // Whether or not the service has caught up, and with its reason if it has one.
+        assert!(matches!(follow(&[&picture, &notice], None), Stream::SessionOver(Ok(()))));
+        assert!(matches!(follow(&[&picture, &notice], Some(Ok(()))), Stream::SessionOver(Ok(()))));
+        assert!(matches!(follow(&[&picture, &notice], Some(Err("taken".into()))), Stream::SessionOver(Err(_))));
+        assert!(!matches!(follow(&[&notice], None), Stream::SessionOver(_)));
     }
 
     #[test]

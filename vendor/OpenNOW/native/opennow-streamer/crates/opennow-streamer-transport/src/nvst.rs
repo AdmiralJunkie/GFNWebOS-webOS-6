@@ -51,7 +51,7 @@ use super::nvst_cursor::{CursorCommand, NvstCursorCapture, valid_cursor_channel_
 use super::nvst_haptics::NvstHaptics;
 use super::nvst_input::{
     NvstEncodedInput, NvstInputChannelState, NvstInputChannels, NvstInputCodec, SonyDeviceControl,
-    UnknownControl, for_each_sony_output, native_input_type_is_motion, native_input_type_name,
+    UnknownControl, server_closed_session, for_each_sony_output, native_input_type_is_motion, native_input_type_name,
     native_input_types, next_control_keepalive, server_cursor_messages, sony_device_change_command,
     sony_report_command,
 };
@@ -2168,6 +2168,8 @@ pub enum NvstReceiveEvent {
         recovery_required: bool,
     },
     FrameProgressResumed,
+    /// gfn-webos: the server says it closed the session, as when the game is quit.
+    ServerClosed,
     Lifecycle(NvstReceiverState),
 }
 
@@ -3215,7 +3217,7 @@ impl VideoAccessUnitAssembler {
                 });
             }
         }
-        strip_trailing_access_unit_delimiter(self.codec, &mut bytes);
+        let keyframe = finish_access_unit(self.codec, &mut bytes, self.keyframe_hint);
         if !self.first_access_unit_logged {
             self.first_access_unit_logged = true;
             eprintln!(
@@ -3237,34 +3239,40 @@ impl VideoAccessUnitAssembler {
             timestamp,
             frame_index: header.frame_index,
             first_stream_packet_index,
-            keyframe: video_access_unit_is_keyframe(self.codec, &bytes, self.keyframe_hint),
+            keyframe,
             contiguous: true,
             bytes,
         }))
     }
 }
 
-fn strip_trailing_access_unit_delimiter(codec: NvstVideoCodec, bytes: &mut Vec<u8>) {
+/// Takes off an access unit delimiter that ends the picture, and says whether it is a keyframe.
+///
+/// gfn-webos: in one pass. It was two, a byte at a time over every frame, with the receive loop and the
+/// frame both waiting: at 4K a frame is 165 KB, and that was most of the time it spent in the app.
+fn finish_access_unit(codec: NvstVideoCodec, bytes: &mut Vec<u8>, keyframe_hint: bool) -> bool {
     if codec == NvstVideoCodec::Av1 {
-        return;
+        return keyframe_hint;
     }
     let mut offset = 0;
-    let mut last_nal = None;
+    let mut keyframe = false;
+    let mut ending_delimiter = None;
     while let Some((start, prefix_len)) = find_annex_b_start_code(&bytes[offset..]) {
         let start = offset + start;
         let nal_start = start + prefix_len;
-        last_nal = Some((start, nal_start));
+        let (key, delimiter) = bytes.get(nal_start).map_or((false, false), |header| match codec {
+            NvstVideoCodec::H264 => (header & 0x1f == 5, header & 0x1f == 9),
+            NvstVideoCodec::H265 => (matches!((header >> 1) & 0x3f, 16..=21), (header >> 1) & 0x3f == 35),
+            NvstVideoCodec::Av1 => (false, false),
+        });
+        keyframe |= key;
+        ending_delimiter = delimiter.then_some(start);
         offset = nal_start;
     }
-    if let Some((start, nal_start)) = last_nal
-        && bytes.get(nal_start).is_some_and(|header| match codec {
-            NvstVideoCodec::H264 => header & 0x1f == 9,
-            NvstVideoCodec::H265 => (header >> 1) & 0x3f == 35,
-            NvstVideoCodec::Av1 => false,
-        })
-    {
+    if let Some(start) = ending_delimiter {
         bytes.truncate(start);
     }
+    keyframe
 }
 
 fn video_picture_payload(codec: NvstVideoCodec, payload: &[u8]) -> Option<&[u8]> {
@@ -3301,38 +3309,21 @@ fn video_picture_payload(codec: NvstVideoCodec, payload: &[u8]) -> Option<&[u8]>
     }
 }
 
-fn video_access_unit_is_keyframe(
-    codec: NvstVideoCodec,
-    bytes: &[u8],
-    frame_header_hint: bool,
-) -> bool {
-    if codec == NvstVideoCodec::Av1 {
-        return frame_header_hint;
-    }
-    let mut offset = 0;
-    while let Some((start, prefix_len)) = find_annex_b_start_code(&bytes[offset..]) {
-        let nal_start = offset + start + prefix_len;
-        if let Some(nal_header) = bytes.get(nal_start)
-            && match codec {
-                NvstVideoCodec::H264 => nal_header & 0x1f == 5,
-                NvstVideoCodec::H265 => matches!((nal_header >> 1) & 0x3f, 16..=21),
-                NvstVideoCodec::Av1 => false,
-            }
-        {
-            return true;
-        }
-        offset = nal_start;
-    }
-    false
-}
-
+/// The first `00 00 01` and where its NAL unit's prefix begins, with a zero before it if there is one.
+///
+/// gfn-webos: looks at every third byte. One above 1 can't be any byte of a start code, so none ends on
+/// it or on the two after it.
 fn find_annex_b_start_code(bytes: &[u8]) -> Option<(usize, usize)> {
-    for (offset, prefix) in bytes.windows(3).enumerate() {
-        if prefix == [0, 0, 1] {
-            return Some((offset, 3));
-        }
-        if prefix == [0, 0, 0] && bytes.get(offset + 3) == Some(&1) {
-            return Some((offset, 4));
+    let mut end = 2;
+    while let Some(&byte) = bytes.get(end) {
+        if byte > 1 {
+            end += 3;
+        } else if byte == 0 {
+            end += 1;
+        } else if bytes[end - 2..end] == [0, 0] {
+            return Some(if end >= 3 && bytes[end - 3] == 0 { (end - 3, 4) } else { (end - 2, 3) });
+        } else {
+            end += 3;
         }
     }
     None
@@ -7179,6 +7170,9 @@ fn run_nvst_webrtc_bundle(
                                         diagnostic_hex(&payload, 32),
                                     );
                                 }
+                                if server_closed_session(&data.data) {
+                                    let _ = event_sender.send(NvstReceiveEvent::ServerClosed);
+                                }
                             }
                             if data.id == channels.control_reliable
                                 && let (Some(hid_session), Some(hid_runtime)) =
@@ -10410,13 +10404,63 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_access_unit_is_what_two_full_passes_made_of_it() {
+        fn find(bytes: &[u8]) -> Option<(usize, usize)> {
+            for (offset, prefix) in bytes.windows(3).enumerate() {
+                if prefix == [0, 0, 1] {
+                    return Some((offset, 3));
+                }
+                if prefix == [0, 0, 0] && bytes.get(offset + 3) == Some(&1) {
+                    return Some((offset, 4));
+                }
+            }
+            None
+        }
+        fn units(bytes: &[u8]) -> Vec<(usize, u8)> {
+            let (mut offset, mut units) = (0, Vec::new());
+            while let Some((start, length)) = find(&bytes[offset..]) {
+                let unit = offset + start + length;
+                units.push((offset + start, bytes.get(unit).copied().unwrap_or(0)));
+                offset = unit;
+            }
+            units
+        }
+        let mut seed = 7_u32;
+        for round in 0..40_000 {
+            // Few values, so that start codes, runs of zeros and near misses are common.
+            let bytes: Vec<u8> = (0..round % 40)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    [0, 0, 0, 1, 1, 0x46, 0x26, 0x02, 0x65, 0x09][(seed >> 16) as usize % 10]
+                })
+                .collect();
+            assert_eq!(find_annex_b_start_code(&bytes), find(&bytes), "{bytes:02x?}");
+            for codec in [NvstVideoCodec::H264, NvstVideoCodec::H265] {
+                let is = |header: u8, h264: u8, h265: std::ops::RangeInclusive<u8>| match codec {
+                    NvstVideoCodec::H264 => header & 0x1f == h264,
+                    _ => h265.contains(&((header >> 1) & 0x3f)),
+                };
+                let units = units(&bytes);
+                let mut expected = bytes.clone();
+                if let Some((start, _)) = units.last().filter(|(_, header)| is(*header, 9, 35..=35)) {
+                    expected.truncate(*start);
+                }
+                let mut finished = bytes.clone();
+                let keyframe = finish_access_unit(codec, &mut finished, false);
+                assert_eq!(finished, expected, "{bytes:02x?}");
+                assert_eq!(keyframe, units.iter().any(|(_, header)| is(*header, 5, 16..=21)), "{bytes:02x?}");
+            }
+        }
+    }
+
+    #[test]
     fn strips_a_terminal_access_unit_delimiter_before_decoder_submission() {
         let mut bytes = vec![0, 0, 0, 1, 0x65, 0xaa, 0, 0, 0, 1, 0x09, 0xf0];
-        strip_trailing_access_unit_delimiter(NvstVideoCodec::H264, &mut bytes);
+        finish_access_unit(NvstVideoCodec::H264, &mut bytes, false);
         assert_eq!(bytes, [0, 0, 0, 1, 0x65, 0xaa]);
 
         let mut bytes = vec![0, 0, 0, 1, 0x09, 0xf0, 0, 0, 1, 0x61, 0xbb];
-        strip_trailing_access_unit_delimiter(NvstVideoCodec::H264, &mut bytes);
+        finish_access_unit(NvstVideoCodec::H264, &mut bytes, false);
         assert_eq!(bytes, [0, 0, 0, 1, 0x09, 0xf0, 0, 0, 1, 0x61, 0xbb]);
     }
 
@@ -10427,9 +10471,9 @@ mod tests {
                 let mut bytes = vec![0, 0, 1, 0x61, 0xaa];
                 bytes.extend_from_slice(suffix);
                 let expected = bytes.clone();
-                strip_trailing_access_unit_delimiter(codec, &mut bytes);
+                let keyframe = finish_access_unit(codec, &mut bytes, false);
                 assert_eq!(bytes, expected);
-                assert!(!video_access_unit_is_keyframe(codec, &bytes, false));
+                assert!(!keyframe);
             }
         }
     }
