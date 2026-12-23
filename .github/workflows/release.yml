@@ -1,0 +1,45 @@
+# The release button: Actions > Release > Run workflow, with the version. It checks that the version is
+# ready, tags it (scripts/tag-release.sh) and starts CI on the tag, which builds and publishes it.
+# See docs/RELEASING.md.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, such as 1.4.6"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          version="${VERSION#v}"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "v$version is already released" >&2
+            exit 1
+          fi
+          git config user.name "$GITHUB_ACTOR"
+          git config user.email "$GITHUB_ACTOR_ID+$GITHUB_ACTOR@users.noreply.github.com"
+          commit="$(scripts/tag-release.sh "$version")"
+          # A tag pushed with GITHUB_TOKEN starts no workflow by itself; workflow_dispatch is the exception.
+          gh workflow run ci.yml --ref "v$version"
+          echo "Tagged \`v$version\` at \`$commit\`. The **CI** run on that tag builds and publishes it." >> "$GITHUB_STEP_SUMMARY"

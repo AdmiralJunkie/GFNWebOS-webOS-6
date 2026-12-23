@@ -10,6 +10,8 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  # The Release workflow starts this on the tag it made (release.yml).
+  workflow_dispatch:
 
 permissions:
   contents: read

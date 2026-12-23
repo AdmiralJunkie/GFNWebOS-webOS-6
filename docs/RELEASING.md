@@ -37,12 +37,24 @@ All work lands on `main`. Every push to `main` runs the tests in CI.
    scripts/bump-version.sh X.Y.Z
    ```
 
-3. **Commit, tag and push:**
+3. **Commit and push** to `main`, or to a branch named `release-X.Y.Z` if `main` has moved on to a
+   later version:
 
    ```sh
    git commit -am "Release X.Y.Z"
+   git push origin main
+   ```
+
+   **Then press the button:** Actions → **Release** → **Run workflow**, on `main`, with the version. It
+   checks the version, the notes in both languages and that the number is newer than the last tag, makes
+   the tag `vX.Y.Z` and starts CI on it ([`release.yml`](../.github/workflows/release.yml)). Nothing is
+   released if a check fails. A run that stopped after making the tag can be started again.
+
+   Or tag it by hand, which starts CI the same way:
+
+   ```sh
    git tag -a vX.Y.Z -m "GFNwebOS X.Y.Z"
-   git push origin main vX.Y.Z
+   git push origin vX.Y.Z
    ```
 
 4. **CI does the rest** ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)):
