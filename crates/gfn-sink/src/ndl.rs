@@ -241,7 +241,8 @@ impl Stamps {
 struct Counts {
     rejected: AtomicU64,
     queued: AtomicU64,
-    late: AtomicU64,
+    /// Frames that missed the margin by up to 2, 4 and 8 ms, and by more: how much margin they needed.
+    late: [AtomicU64; 4],
     refused_since_asked: AtomicBool,
 }
 
@@ -302,7 +303,7 @@ fn pace(api: &'static Api, loaded: Instant, frames: usize, fps: u32, receive: mp
                 let baseline = *base.get_or_insert(offset);
                 let due_at = (media + baseline + delay).max(0.0);
                 if due_at < arrived {
-                    counts.late.fetch_add(1, Ordering::Relaxed);
+                    counts.late[lateness(arrived - due_at)].fetch_add(1, Ordering::Relaxed);
                 }
                 queue.push_back((epoch + Duration::from_secs_f64(due_at), frame.index, frame.data));
                 counts.queued.fetch_add(1, Ordering::Relaxed);
@@ -331,6 +332,11 @@ fn pace(api: &'static Api, loaded: Instant, frames: usize, fps: u32, receive: mp
             }
         }
     }
+}
+
+/// Which of [`Counts::late`] a frame this many seconds past the margin belongs to.
+fn lateness(seconds: f64) -> usize {
+    [0.002, 0.004, 0.008].iter().position(|limit| seconds <= *limit).unwrap_or(3)
 }
 
 /// HDR10 metadata for NDL. ss4s passes Moonlight's units: luminance maximum in cd/m², minimum in
@@ -440,12 +446,13 @@ impl NdlDecoder {
             let average = (*lag_sum_ms / f64::from(*lag_count) + smoothing) as i64;
             crate::set_display_lag_ms(Some(average));
             if self.lag_window.2 % 5 == 4 {
+                let [two, four, eight, more] = [0, 1, 2, 3].map(|by| self.counts.late[by].load(Ordering::Relaxed));
                 eprintln!(
-                    "ndl: fed={} rejected={} held={held} queued={} late={} {} buffer-lag avg={average}ms",
+                    "ndl: fed={} rejected={} held={held} queued={} late={} by-2/4/8/+ms={two}/{four}/{eight}/{more} {} buffer-lag avg={average}ms",
                     self.fed,
                     self.rejected + self.counts.rejected.load(Ordering::Relaxed),
                     self.counts.queued.load(Ordering::Relaxed),
-                    self.counts.late.load(Ordering::Relaxed),
+                    two + four + eight + more,
                     self.sizes.take(),
                 );
             }
@@ -593,7 +600,12 @@ impl Drop for NdlDecoder {
 
 #[cfg(test)]
 mod tests {
-    use super::fit_full_hd;
+    use super::{fit_full_hd, lateness};
+
+    #[test]
+    fn late_frames_are_sorted_by_how_much_margin_they_lacked() {
+        assert_eq!([0.0001, 0.002, 0.003, 0.008, 0.0081, 0.5].map(lateness), [0, 0, 1, 2, 3, 3]);
+    }
 
     #[test]
     fn letterboxes_into_full_hd() {
