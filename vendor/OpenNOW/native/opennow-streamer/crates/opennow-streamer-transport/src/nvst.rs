@@ -51,7 +51,7 @@ use super::nvst_cursor::{CursorCommand, NvstCursorCapture, valid_cursor_channel_
 use super::nvst_haptics::NvstHaptics;
 use super::nvst_input::{
     NvstEncodedInput, NvstInputChannelState, NvstInputChannels, NvstInputCodec, SonyDeviceControl,
-    UnknownControl, for_each_sony_output, native_input_type_is_motion, native_input_type_name,
+    UnknownControl, server_closed_session, for_each_sony_output, native_input_type_is_motion, native_input_type_name,
     native_input_types, next_control_keepalive, server_cursor_messages, sony_device_change_command,
     sony_report_command,
 };
@@ -2168,6 +2168,8 @@ pub enum NvstReceiveEvent {
         recovery_required: bool,
     },
     FrameProgressResumed,
+    /// gfn-webos: the server says it closed the session, as when the game is quit.
+    ServerClosed,
     Lifecycle(NvstReceiverState),
 }
 
@@ -7178,6 +7180,9 @@ fn run_nvst_webrtc_bundle(
                                         payload.len(),
                                         diagnostic_hex(&payload, 32),
                                     );
+                                }
+                                if server_closed_session(&data.data) {
+                                    let _ = event_sender.send(NvstReceiveEvent::ServerClosed);
                                 }
                             }
                             if data.id == channels.control_reliable

@@ -521,9 +521,27 @@ pub(crate) fn server_cursor_messages(bytes: &[u8]) -> Vec<NvstServerCursorMessag
     updates
 }
 
-/// gfn-webos: the control messages nothing here understands, for the log. One of them should be the
-/// server's word that the game was quit, but which one isn't known yet. A message is logged when it differs
-/// from the last one with its command, and each command only so often.
+const COMMAND_TERMINATION: u16 = 0x0109;
+/// The server closed the session in the ordinary way, as when the player quits the game. Moonlight knows
+/// it as `NVST_DISCONN_SERVER_TERMINATED_CLOSED`; GeForce NOW sends it as the pictures stop.
+const TERMINATED_CLOSED: [u8; 4] = 0x8003_0023_u32.to_be_bytes();
+
+/// gfn-webos: whether these control messages hold the server's word that it closed the session. Other
+/// reasons for ending are errors, and are left to the recovery that a lost connection gets.
+pub(crate) fn server_closed_session(mut bytes: &[u8]) -> bool {
+    while let [c0, c1, l0, l1, rest @ ..] = bytes {
+        let length = usize::from(u16::from_le_bytes([*l0, *l1]));
+        let Some((payload, next)) = rest.split_at_checked(length) else { return false };
+        if u16::from_le_bytes([*c0, *c1]) == COMMAND_TERMINATION && payload.starts_with(&TERMINATED_CLOSED) {
+            return true;
+        }
+        bytes = next;
+    }
+    false
+}
+
+/// gfn-webos: the control messages nothing here understands, for the log. A message is logged when it
+/// differs from the last one with its command, and each command only so often.
 #[derive(Default)]
 pub(crate) struct UnknownControl(std::collections::HashMap<u16, (Vec<u8>, u32)>);
 
@@ -1659,6 +1677,17 @@ mod tests {
                 "06022800000000240e000000000000060d0000000100000000000000000000000000000031bc320100000000"
             )
         );
+    }
+
+    #[test]
+    fn only_an_ordinary_termination_means_the_server_closed_the_session() {
+        // As GeForce NOW sent it when a game was quit, alone and after another message.
+        assert!(server_closed_session(&hex("090108008003002300000100")));
+        assert!(server_closed_session(&hex("0f01040000000000090108008003002300000100")));
+        // Another reason, another command, cut short, nothing.
+        for other in ["09010800800e940300000100", "0a0108008003002300000100", "0901080080030023", "0901", ""] {
+            assert!(!server_closed_session(&hex(other)), "{other}");
+        }
     }
 
     #[test]
