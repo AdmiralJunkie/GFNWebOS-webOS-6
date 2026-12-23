@@ -416,6 +416,12 @@ AV1. `crates/gfn-sink/src/ndl.rs` looks for both, prefers the second and falls b
 - **Smoothing.** With nothing held back, a frame that Wi-Fi delivers late shows as a stutter. The pacer plays
   each frame one or two frame lengths after the earliest arrival its sender timestamp allows. With one, 0.6
   to 1.3% of frames still came too late at 4K60, most of them in busy scenes.
+- **In the app.** From a frame's last packet to the player took 3 to 5 ms in busy 4K scenes (26 at most) and
+  0.4 ms in calm ones, out of the 17 ms that one frame of smoothing allows. The receive loop read each whole
+  frame twice, a byte at a time, to find a closing delimiter and to tell a keyframe. One pass that looks at
+  every third byte finds the same in about an eighth of the time (165 KB frames, on a PC and as ARM code
+  under emulation; not yet measured on a TV). `by-2/4/8/+ms=` in the log counts late frames by how many
+  milliseconds they missed the margin.
 - **Choppy in one game only** was the game's own frame generation, twice: the server sent 60 frames a second
   and none was lost. `repeats=` in the log estimates the frames that only repeat the one before.
 - **4K at 120 fps** is refused by nothing but too much for the decoder: with a 60 Hz panel it logged
