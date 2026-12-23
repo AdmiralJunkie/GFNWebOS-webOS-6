@@ -1,6 +1,6 @@
 {
   "id": "io.github.gfnwebos",
-  "version": "1.4.5",
+  "version": "1.4.6",
   "vendor": "GFNwebOS",
   "type": "native",
   "main": "gfn-app",

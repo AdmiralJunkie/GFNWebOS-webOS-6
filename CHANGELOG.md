@@ -12,6 +12,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.4.6] - 2026-12-23
+
+### English
+
+#### Added
+- 10-bit colour in games without HDR, for smoother skies and dark scenes: the HDR setting has two new choices, "Off, 10-bit colour" and "On, 10-bit always". Off unless you choose it, as some TVs show a broken picture with it. Needs H.265.
+
+#### Changed
+- Each frame reaches the video player sooner, most of all in busy 4K scenes, which leaves smoothing more time to hide late ones.
+- The NDL player shows frames at even times, and the stream's work goes ahead of the TV's other programs where the TV allows it.
+- The diagnostics log says how late the late frames were.
+
+### Español
+
+#### Novedades
+- Color de 10 bits en juegos sin HDR, para cielos y escenas oscuras más suaves: el ajuste HDR tiene dos opciones nuevas, «Desactivado, 10 bits» y «Activado, siempre 10 bits». Viene desactivado, porque algunas TV muestran mal la imagen. Necesita H.265.
+
+#### Cambios
+- Cada cuadro llega antes al reproductor de video, sobre todo en escenas 4K con mucho movimiento, lo que deja más tiempo al suavizado para ocultar los tardíos.
+- El reproductor NDL muestra los cuadros a tiempos regulares, y el trabajo de la transmisión pasa antes que los demás programas de la TV si esta lo permite.
+- El registro de diagnóstico dice cuánto se retrasaron los cuadros tardíos.
+
 ## [1.4.5] - 2026-12-23
 
 ### English
@@ -314,7 +336,8 @@ La primera versión de GFNwebOS.
 - Tirones cada medio segundo por Wi-Fi: la búsqueda de Wi-Fi Direct se pausa durante el juego.
 - Tiempos de cuadro parejos para el decodificador cuando los cuadros llegan desiguales por Wi-Fi.
 
-[Unreleased]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.5...HEAD
+[Unreleased]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.6...HEAD
+[1.4.6]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.5...v1.4.6
 [1.4.5]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.2...v1.4.5
 [1.4.4]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/96c3417...8c1f2fc
 [1.4.3]: https://github.com/AdmiralJunkie/GFNWebOS-webOS-6/compare/v1.4.2...96c3417
